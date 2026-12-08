@@ -1,6 +1,8 @@
-# trystero-prototype
+# Solarjack
 
-A small browser prototype that connects players directly to each other with [Trystero](https://trystero.dev/), with no game server. Each player is a dot on a shared field, and there's a chat box. It's a static site, so it can be hosted on GitHub Pages.
+An incremental + blackjack game that runs in the browser.
+
+Right now it's an early multiplayer prototype: it connects players directly to each other with [Trystero](https://trystero.dev/), with no game server. Each player is a dot on a shared field, and there's a chat box. It's a static site, hosted on GitHub Pages.
 
 ## How it connects
 

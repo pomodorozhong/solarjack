@@ -4,7 +4,7 @@ import {clamp, randomPlayer, type Player} from './lib/player'
 
 // A globally unique app ID keeps our rooms apart from other Trystero apps
 // that share the same public Nostr relays.
-const APP_ID = 'trystero-prototype-6f3a91'
+const APP_ID = 'solarjack-6f3a91'
 const SPEED = 4
 const RADIUS = 14
 
