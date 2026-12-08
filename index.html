@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Trystero prototype</title>
+  </head>
+  <body class="bg-slate-950 text-slate-100">
+    <main class="mx-auto flex max-w-5xl flex-col gap-4 p-4">
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h1 class="text-xl font-semibold">Trystero P2P prototype</h1>
+        <p class="text-sm text-slate-400">
+          Room <span id="room-name" class="font-mono text-slate-200"></span>
+          · <span id="status">Looking for peers…</span>
+        </p>
+      </header>
+
+      <div class="grid gap-4 md:grid-cols-[1fr_16rem]">
+        <section class="flex flex-col gap-2">
+          <canvas
+            id="field"
+            width="640"
+            height="400"
+            class="w-full touch-none rounded-lg border border-slate-700 bg-slate-900"
+          ></canvas>
+          <p class="text-sm text-slate-400">
+            Move with WASD or the arrow keys, or click/tap the field. Share this page's URL to invite others to the same room.
+          </p>
+        </section>
+
+        <aside class="flex flex-col gap-4">
+          <div>
+            <h2 class="mb-1 text-sm font-semibold text-slate-300">Players</h2>
+            <ul id="players" class="space-y-1 text-sm"></ul>
+          </div>
+          <div class="flex min-h-0 flex-1 flex-col">
+            <h2 class="mb-1 text-sm font-semibold text-slate-300">Chat</h2>
+            <ul id="chat-log" class="h-48 space-y-1 overflow-y-auto rounded border border-slate-800 p-2 text-sm"></ul>
+            <form id="chat-form" class="mt-2 flex gap-2">
+              <input
+                id="chat-input"
+                autocomplete="off"
+                placeholder="Say hi"
+                class="min-w-0 flex-1 rounded bg-slate-800 px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-sky-500"
+              />
+              <button class="rounded bg-sky-600 px-3 py-1 text-sm hover:bg-sky-500">Send</button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
