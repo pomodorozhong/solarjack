@@ -15,10 +15,16 @@ export const VALUE_WEIGHTS: readonly number[] = [0, ...Array.from({length: 9}, (
 /**
  * How much the dealer likes a hole card next to their face-up card. Higher is
  * better. Used when the dealer cheats by choosing between two hole cards.
+ *
+ * A pat 17 or 18 loses to most hands a player stands on, so a good drawing hand
+ * beats both, and 17 ranks below even a stiff hand. The exception is 17 with a
+ * 6 up: the player then often stands on a stiff hand, which 17 beats.
  */
 export const holeScore = (up: number, hole: number): number => {
   const {total, soft} = score(up + hole, up === 1 || hole === 1)
-  if (total >= 17) return 100 + total
+  if (total >= 19) return 100 + total
+  if (total === 18) return 45
+  if (total === 17) return up === 6 ? 58 : 30
   if (total === 11) return 80
   if (total === 10) return 75
   if (total === 9) return 65

@@ -85,7 +85,18 @@ export const dealerTokens = (round: Round): number =>
 
 const toHandCard = (card: Card, rules: Rules): HandCard => ({card, mod: 0, spent: !hasAbility(card, rules)})
 
-const draw = (round: Round): Card => {
+/** Shuffles every card that isn't in either hand back into an empty deck. */
+const refillIfEmpty = (round: Round, rng: Rng) => {
+  if (round.shoe.cards.length > 0) return
+  const held = new Set([...round.player.map(({card}) => card.id), ...round.dealer.map(card => card.id)])
+  round.shoe.cards = shuffle(
+    buildDeck().filter(card => !held.has(card.id)),
+    rng,
+  )
+}
+
+const draw = (round: Round, rng: Rng): Card => {
+  refillIfEmpty(round, rng)
   const card = round.shoe.cards.pop()
   if (!card) throw new Error('The deck ran out of cards')
   round.peeked = false
@@ -109,15 +120,15 @@ export const startRound = (rules: Rules, shoe: Shoe, rng: Rng): Round => {
     events: [{type: 'deal'}],
     result: null,
   }
-  round.player.push(toHandCard(draw(round), rules))
-  const up = draw(round)
-  round.player.push(toHandCard(draw(round), rules))
-  let hole = draw(round)
+  round.player.push(toHandCard(draw(round, rng), rules))
+  const up = draw(round, rng)
+  round.player.push(toHandCard(draw(round, rng), rules))
+  let hole = draw(round, rng)
   round.originalUp = rankValue(up.rank)
 
   // Cheat: the dealer looks at a second hole card and keeps the one they like more.
   if (rules.holeMulliganChance > 0 && rng() < rules.holeMulliganChance) {
-    const other = draw(round)
+    const other = draw(round, rng)
     if (holeScore(round.originalUp, rankValue(other.rank)) > holeScore(round.originalUp, rankValue(hole.rank))) {
       hole = other
       round.cheats.mulligan = true
@@ -153,7 +164,7 @@ export const legalActions = (round: Round): Action[] => {
   return actions
 }
 
-const useAbility = (round: Round, index: number) => {
+const useAbility = (round: Round, index: number, rng: Rng) => {
   const handCard = round.player[index]
   const ability = abilityOf(handCard)
   if (!ability || !canUse(round, index)) throw new Error('That ability cannot be used now')
@@ -170,10 +181,11 @@ const useAbility = (round: Round, index: number) => {
       round.player.splice(index, 1)
       break
     case 'recycle':
-      event.drawn = draw(round)
+      event.drawn = draw(round, rng)
       round.player.splice(index, 1, toHandCard(event.drawn, round.rules))
       break
     case 'survey':
+      refillIfEmpty(round, rng)
       round.peeked = true
       break
     case 'gust': {
@@ -195,11 +207,11 @@ export const act = (round: Round, action: Action, rng: Rng): void => {
   }
   if (action.type === 'hit') {
     if (handScore(round.player).total > 21) throw new Error('Cannot hit while over 21')
-    const card = draw(round)
+    const card = draw(round, rng)
     round.player.push(toHandCard(card, round.rules))
     round.events.push({type: 'hit', card})
   } else {
-    useAbility(round, action.index)
+    useAbility(round, action.index, rng)
   }
   // Over 21 with no way back ends the hand.
   if (handScore(round.player).total > 21) {
@@ -214,7 +226,7 @@ const playDealer = (round: Round, rng: Rng) => {
   for (;;) {
     const {total, soft} = dealerScore(dealer)
     if (total > 17 || (total === 17 && !(soft && rules.dealerHitsSoft17))) return
-    const card = draw(round)
+    const card = draw(round, rng)
     dealer.push(card)
     const next = dealerScore(dealer).total
     const bust = next > 22 || (next === 22 && !rules.push22)

@@ -19,7 +19,7 @@ The deck has 6 suits of 13 ranks, 78 cards. Blackjack odds depend on ranks only,
 
 Each suit has its own shape as well as its own colour, so the suits stay distinguishable for colour-blind players. The colours and texts live in `SUIT_INFO` in `src/lib/blackjack/cards.ts`.
 
-The six abilities are six different verbs: raise, lower, reroll, remove, peek, and steal. Two of them (Recycle and Survey) only pay off for a player who thinks about the next card, which is why the casual bot below gets nothing from them.
+The six abilities are six different verbs: raise, lower, reroll, remove, peek, and steal. Two of them (Recycle and Survey) depend on the next card. The casual bot below only uses abilities with a sure result, so it gets nothing from these two. A human who recycles a card when already over 21, with nothing to lose, would do better than that.
 
 ## Rules the engine implements
 
@@ -28,7 +28,7 @@ The six abilities are six different verbs: raise, lower, reroll, remove, peek, a
 - The dealer draws to 17 and stands on soft 17.
 - Each card's ability can be used once. A card that arrives by Recycle comes with its own unused ability.
 - **Rescue**: a player over 21 isn't bust yet. They may keep using abilities to get back to 21 or under, and only lose if they can't or won't. This can be switched off.
-- The deck is reshuffled when fewer than 26 cards remain.
+- The deck is reshuffled before a hand when fewer than 26 cards remain. If it runs out during a hand, every card not in either hand is shuffled back in.
 
 Everything that can be tuned is a field of `Rules` in `src/lib/blackjack/rules.ts`.
 
@@ -63,7 +63,7 @@ One suit at a time, on every card (same conditions):
 | Solar: Charge | +4% | +5% |
 | Geothermal: Survey | -2% | +5% |
 
-**The main finding: with an ability on every card, the player's edge is far too big for "a little" cheating to cancel.** The strongest single cheat below is worth about 14 points. An expert with abilities on every card is 65 points ahead. So either only some cards carry abilities, or abilities cost something outside the hand (see "Open questions").
+**The main finding: with an ability on every card, the player's edge is far too big for "a little" cheating to cancel.** The strongest single cheat below costs a player about 12 to 15 points. An expert with abilities on every card is 65 points ahead. So either only some cards carry abilities, or abilities cost something outside the hand (see "Open questions").
 
 The rest of this page uses abilities on court cards only, where the edge is in a range cheating can balance.
 
@@ -86,8 +86,8 @@ The rest of this page uses abilities on court cards only, where the edge is in a
 | Ties to dealer, up to 18 | -5.6% | +1.1% | +10.3% | 0% |
 | Ties to dealer, all | -10.5% | -4.3% | +4.0% | 0% |
 | 22 is a push | -8.0% | -0.7% | +7.3% | 0% |
-| Hole card pick, 50% | -9.0% | -0.9% | +7.3% | hidden, 21% |
-| Hole card pick, always | -15.5% | -6.0% | +2.3% | hidden, 42% |
+| Hole card pick, 50% | -9.6% | -2.5% | +6.6% | hidden, 21% |
+| Hole card pick, always | -17.4% | -8.1% | +0.6% | hidden, 42% |
 | Bust redraw, 50% | -9.1% | 0.0% | +8.5% | 11% |
 | Bust redraw, always | -15.8% | -4.2% | +4.2% | 20% |
 | Token per ability | -2.2% | +4.2% | +10.0% | up to 6% |
@@ -96,7 +96,7 @@ The rest of this page uses abilities on court cards only, where the edge is in a
 
 What this shows:
 
-- **Most cheats are a flat tax.** They cost the novice, the casual player and the expert about the same number of points. They move the whole game down but don't narrow the gap between skill levels.
+- **Most cheats are a tax on everyone.** They cost every player points whether or not they use abilities. The tie and push rules cost all three about the same, while the bust redraw costs the novice more than the expert. They move the whole game down but don't narrow the gap between skill levels in any useful way.
 - **Tokens are the only cheat that scales with ability use.** They cost the novice nothing and the expert 3 points. On their own they're too weak, because the dealer has to bust before a token matters.
 - **Tokens are also the cheat the player can reason about.** The player decides whether an ability is worth arming the dealer. Every other cheat just happens to them.
 
@@ -107,7 +107,7 @@ All with abilities on court cards only.
 | | Rule set | novice EV | casual EV | expert EV | expert win / push / loss | Seen |
 |---|---|---|---|---|---|---|
 | A | Token per ability + 22 is a push | -8.0% | -1.3% | +4.4% | 43.0 / 16.1 / 40.9 | 5% |
-| B | Token per ability + hole card pick 50% | -9.0% | -1.6% | +5.3% | 46.1 / 10.8 / 43.1 | 5%, plus hidden 21% |
+| B | Token per ability + hole card pick 50% | -9.6% | -3.0% | +3.8% | 45.3 / 10.9 / 43.7 | 6%, plus hidden 21% |
 | C | Token per ability + ties to dealer up to 18 | -5.6% | +0.4% | +7.3% | 48.9 / 7.3 / 43.9 | 6% |
 | D | Token per ability + bust redraw 25% | -5.6% | +1.4% | +7.9% | 47.5 / 10.6 / 41.9 | 10% |
 | E | 2 tokens per ability + 22 is a push | -8.0% | -1.6% | +3.8% | 42.6 / 16.3 / 41.1 | 4% |
@@ -115,7 +115,7 @@ All with abilities on court cards only.
 
 **A is my first pick.** A player who ignores the suits loses steadily, one who uses the obvious abilities about breaks even, and one who plays well wins about 4% of their bet per hand. Both of its cheats are out in the open: one is a printed rule, the other is something the player triggers. Nothing happens behind the player's back, which is what makes a cheat feel fair. Its weak point is the 16% push rate, which can feel flat.
 
-B gives nearly the same numbers with fewer pushes, but half its strength comes from a cheat the player never sees. That's the least fair-feeling option if a player ever works it out, and the most "the dealer really is a cheat" if the game's story wants that.
+B is a little harsher on every player and has fewer pushes, but most of its strength comes from a cheat the player never sees. That's the least fair-feeling option if a player ever works it out, and the most "the dealer really is a cheat" if the game's story wants that.
 
 ## Run the numbers yourself
 

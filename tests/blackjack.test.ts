@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {buildDeck, mulberry32, type Card, type Rank, type Suit} from '../src/lib/blackjack/cards.ts'
 import {act, dealerTokens, handScore, legalActions, startRound, viewOf, type Round} from '../src/lib/blackjack/engine.ts'
 import {makeBot} from '../src/lib/blackjack/bots.ts'
-import {DealerModel} from '../src/lib/blackjack/model.ts'
+import {DealerModel, holeScore} from '../src/lib/blackjack/model.ts'
 import {makeRules, type Rules} from '../src/lib/blackjack/rules.ts'
 import {simulate} from '../src/lib/blackjack/simulate.ts'
 
@@ -125,6 +125,65 @@ const standAt = (round: Round) => {
   act(round, {type: 'stand'}, rng)
   return round.result?.outcome
 }
+
+/** Leaves only this many cards in the deck, as at the end of a very long hand. */
+const drainTo = (round: Round, left: number) => {
+  round.shoe.cards = round.shoe.cards.slice(round.shoe.cards.length - left)
+}
+
+const assertNoHeldCardInDeck = (round: Round) => {
+  const held = new Set([...round.player.map(({card}) => card.id), ...round.dealer.map(card => card.id)])
+  assert.ok(round.shoe.cards.every(card => !held.has(card.id)))
+}
+
+test('a deck that runs out mid-hand is refilled with the cards not in play', () => {
+  const hit = deal({}, '2 solar', '5 wind', '3 solar', '9 wind')
+  drainTo(hit, 0)
+  act(hit, {type: 'hit'}, rng)
+  assert.equal(hit.player.length, 3)
+  assert.equal(hit.shoe.cards.length, 78 - 5)
+  assertNoHeldCardInDeck(hit)
+
+  // The dealer has 5 and must draw.
+  const stand = deal({}, 'K solar', '2 wind', '9 solar', '3 wind')
+  drainTo(stand, 0)
+  act(stand, {type: 'stand'}, rng)
+  assert.ok(stand.result)
+  assertNoHeldCardInDeck(stand)
+})
+
+test('survey on an empty deck shows the card that is drawn next', () => {
+  const round = deal({}, '2 geothermal', '5 wind', '3 solar', '9 wind')
+  drainTo(round, 0)
+  use(round, 0)
+  const {peek} = viewOf(round)
+  assert.ok(peek)
+  act(round, {type: 'hit'}, rng)
+  assert.equal(round.player[2].card, peek)
+})
+
+test('the hole card pick keeps the hand that is really better for the dealer', () => {
+  const better = (up: number, hole: number, other: number) =>
+    assert.ok(holeScore(up, hole) > holeScore(up, other), `${up} up: ${hole} should beat ${other}`)
+  // A pat 17 loses to almost any hand the player stands on, so 9, 10, 11 and even stiff hands beat it.
+  better(7, 4, 10)
+  better(7, 2, 10)
+  better(8, 3, 9)
+  better(9, 2, 8)
+  better(10, 6, 7)
+  better(1, 5, 6)
+  // An 18 is worse than drawing to 11, but better than a stiff hand.
+  better(8, 3, 10)
+  better(9, 9, 3)
+  // Against a 6 the player often stands on a stiff hand, so there a 17 is good.
+  better(6, 1, 10)
+  better(6, 5, 1)
+
+  // In play: 9 up, first hole card 8 (17), second 2 (11).
+  const round = deal({holeMulliganChance: 1}, 'K solar', '9 wind', '8 tidal', '8 biomass', '2 wind')
+  assert.equal(round.dealer[1].rank, '2')
+  assert.equal(round.cheats.mulligan, true)
+})
 
 test('the dealer model matches the well-known bust chances', () => {
   const dist = new DealerModel(makeRules()).dist(6, 6, 0, 0)
