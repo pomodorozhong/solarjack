@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {buildDeck, mulberry32, type Card, type Rank, type Suit} from '../src/lib/blackjack/cards.ts'
-import {act, dealerTokens, handScore, legalActions, startRound, viewOf, type Round} from '../src/lib/blackjack/engine.ts'
+import {act, dealerTokens, handScore, legalActions, needsReshuffle, startRound, viewOf, type Round} from '../src/lib/blackjack/engine.ts'
 import {makeBot} from '../src/lib/blackjack/bots.ts'
 import {DealerModel, holeScore} from '../src/lib/blackjack/model.ts'
 import {makeRules, type Rules} from '../src/lib/blackjack/rules.ts'
 import {simulate} from '../src/lib/blackjack/simulate.ts'
+import {deal as dealSession, newSession, play, PRESETS} from '../src/ui/session.ts'
+import {Solver} from '../src/lib/blackjack/bots.ts'
 
 const rng = mulberry32(7)
 
@@ -198,4 +200,84 @@ test('simulations repeat exactly for the same seed, and skill pays', () => {
   assert.deepEqual(novice, simulate(rules, makeBot('novice', rules), 20_000, 3))
   const expert = simulate(rules, makeBot('expert', rules), 20_000, 3)
   assert.ok(expert.ev > novice.ev + 0.05)
+})
+
+test('the solver lists every legal action with a value, best first', () => {
+  const rules = makeRules({tokensPerAbility: 1})
+  const round = deal({tokensPerAbility: 1}, 'K solar', '6 wind', 'Q tidal', '9 wind')
+  const view = viewOf(round)
+  const evaluations = new Solver(rules).evaluate(view, 1)
+  assert.equal(evaluations.length, view.legal.length)
+  // Charging the king makes 21, which beats standing on 20 even after arming the dealer.
+  assert.deepEqual(evaluations[0].action, {type: 'ability', index: 0})
+  for (let i = 1; i < evaluations.length; i++) assert.ok(evaluations[i - 1].value >= evaluations[i].value)
+})
+
+test('stand odds add up and agree with the stand value', () => {
+  const rules = makeRules({push22: true, dealerWinsTiesUpTo: 17})
+  const model = new DealerModel(rules)
+  for (const total of [12, 17, 19, 21]) {
+    const dist = model.dist(10, 10, 0, 0)
+    const odds = model.standOdds(total, dist)
+    assert.ok(Math.abs(odds.win + odds.push + odds.loss - 1) < 1e-9)
+    assert.ok(Math.abs(odds.win - odds.loss - model.standValue(total, dist)) < 1e-9)
+  }
+})
+
+test('the solver keeps the first of two equal actions despite rounding errors', () => {
+  // 22 with abilities that can't save the hand: every action loses, so give up.
+  const rules: Partial<Rules> = {abilityRanks: 'court', tokensPerAbility: 1, push22: true}
+  const round = deal(rules, 'K solar', '6 wind', '2 biomass', '9 wind', 'J geothermal')
+  act(round, {type: 'hit'}, rng)
+  const solver = new Solver(makeRules(rules))
+  assert.deepEqual(solver.decide(viewOf(round), 1), {type: 'stand'})
+  assert.deepEqual(solver.evaluate(viewOf(round), 1)[0].action, {type: 'stand'})
+})
+
+test('the solver lists cards that share value and suit separately, and skips spent ones', () => {
+  const round = deal({}, 'K tidal', '6 wind', 'Q tidal', '9 wind')
+  const solver = new Solver(makeRules())
+  const indexes = () =>
+    solver.evaluate(viewOf(round), 1).flatMap(({action}) => (action.type === 'ability' ? [action.index] : []))
+  assert.deepEqual(indexes(), [0, 1])
+  use(round, 0)
+  assert.deepEqual(indexes(), [1])
+})
+
+test('stand odds are never negative', () => {
+  for (const {rules} of PRESETS) {
+    const model = new DealerModel(rules)
+    for (let up = 1; up <= 10; up++) {
+      for (let total = 2; total <= 21; total++) {
+        const {win, push, loss} = model.standOdds(total, model.dist(up, up, 0, 0))
+        assert.ok(win >= 0 && push >= 0 && loss >= 0, `${total} against ${up}`)
+        assert.ok(Math.abs(win + push + loss - 1) < 1e-9)
+      }
+    }
+  }
+})
+
+test('a deck reports when the next hand will reshuffle it', () => {
+  const round = deal({}, '2 solar', '5 wind', '3 solar', '9 wind')
+  drainTo(round, 26)
+  assert.equal(needsReshuffle(round.shoe), false)
+  drainTo(round, 25)
+  assert.equal(needsReshuffle(round.shoe), true)
+})
+
+test('a session counts each finished hand once', () => {
+  const session = newSession(PRESETS[0].rules, 11)
+  for (let i = 0; i < 200; i++) {
+    dealSession(session)
+    while (session.round?.phase === 'player') play(session, {type: 'stand'})
+  }
+  assert.equal(session.hands, 200)
+  assert.equal(session.wins + session.pushes + session.losses, 200)
+  // The same seed and actions replay the same hands.
+  const again = newSession(PRESETS[0].rules, 11)
+  for (let i = 0; i < 200; i++) {
+    dealSession(again)
+    while (again.round?.phase === 'player') play(again, {type: 'stand'})
+  }
+  assert.equal(again.net, session.net)
 })

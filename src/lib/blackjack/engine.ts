@@ -58,6 +58,9 @@ export type Round = {
 /** Reshuffle before a hand if fewer cards than this are left. */
 const RESHUFFLE_BELOW = 26
 
+/** True if the deck will be reshuffled before the next hand. */
+export const needsReshuffle = (shoe: Shoe): boolean => shoe.cards.length < RESHUFFLE_BELOW
+
 export const newShoe = (rng: Rng): Shoe => ({cards: shuffle(buildDeck(), rng)})
 
 export const handScore = (hand: readonly HandCard[]): Score => {
@@ -104,7 +107,7 @@ const draw = (round: Round, rng: Rng): Card => {
 }
 
 export const startRound = (rules: Rules, shoe: Shoe, rng: Rng): Round => {
-  if (shoe.cards.length < RESHUFFLE_BELOW) shoe.cards = shuffle(buildDeck(), rng)
+  if (needsReshuffle(shoe)) shoe.cards = shuffle(buildDeck(), rng)
   const round: Round = {
     rules,
     shoe,
