@@ -23,8 +23,11 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 
 const scene = new THREE.Scene()
-// The player's eyes: seated, looking slightly down across the table at the dealer.
-const EYE = new THREE.Vector3(0, 1.32, 1.38)
+// The player's eyes: seated right at the table, looking slightly down across it at the dealer.
+// Every table has its near edge in the same place, so at rest its rail runs along the bottom of
+// the frame just above the buttons, and the tallest hat still has air above it.
+const EYE = new THREE.Vector3(0, 1.4, 1.31)
+const REST_PITCH = -0.24
 const camera = new THREE.PerspectiveCamera(58, 1, 0.05, 200)
 camera.position.copy(EYE)
 
@@ -35,6 +38,12 @@ const composer = new EffectComposer(
 )
 composer.addPass(new RenderPass(scene, camera))
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.6, 0.9)
+// Judge brightness by the strongest channel, not by how light the colour looks, or a deep
+// red or blue lamp would never bloom. Only the part above the threshold blooms, so a brighter
+// lamp glows more, and a lit surface seen through a faint light beam does not flare.
+bloom.materialHighPassFilter.fragmentShader = bloom.materialHighPassFilter.fragmentShader
+  .replace('luminance( texel.xyz )', 'max( texel.r, max( texel.g, texel.b ) )')
+  .replace(/float alpha = [^;]*;/, 'float alpha = max( 0.0, v - luminosityThreshold ) / max( v, 0.001 );')
 composer.addPass(bloom)
 composer.addPass(new OutputPass())
 
@@ -68,11 +77,13 @@ const load = (index: number) => {
   scene.add(kit.root)
   scene.fog = new THREE.FogExp2(def.fog[0], def.fog[1])
   renderer.toneMappingExposure = def.exposure
-  ;[bloom.strength, bloom.radius, bloom.threshold] = def.bloom
+  ;[bloom.strength, bloom.radius] = def.bloom
+  // Lit surfaces stop at 1, so only things that give off light can pass this.
+  bloom.threshold = Math.max(1, def.bloom[2])
   buildTable(kit, def.table)
   buildDealer(kit, def.dealer)
   def.build(kit)
-  cards = new CardLayer(kit, def.cardBack)
+  cards = new CardLayer(kit)
   showHand()
 
   $('scene-number').textContent = `${current + 1}`
@@ -114,7 +125,7 @@ const resize = () => {
   composer.setSize(width, height)
   camera.aspect = width / height
   // A narrow screen gets a wider view so the table still fits.
-  camera.fov = camera.aspect < 1 ? 78 : 58
+  camera.fov = THREE.MathUtils.clamp(58 + (1.4 - camera.aspect) * 33, 58, 78)
   camera.updateProjectionMatrix()
 }
 window.addEventListener('resize', resize)
@@ -128,7 +139,7 @@ renderer.setAnimationLoop(() => {
   look.y += (aim.y - look.y) * Math.min(1, delta * 4)
   // A slight sway, as if breathing, then the head turn on top.
   camera.position.set(EYE.x + Math.sin(time * 0.5) * 0.008, EYE.y + Math.sin(time * 1.1) * 0.006, EYE.z)
-  camera.rotation.set(-0.3 - look.y * 0.32, -look.x * 0.7, 0, 'YXZ')
+  camera.rotation.set(REST_PITCH - look.y * 0.32, -look.x * 0.7, 0, 'YXZ')
   kit?.update(time, delta)
   composer.render(delta)
 })

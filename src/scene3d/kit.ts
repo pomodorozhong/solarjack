@@ -5,6 +5,8 @@
 import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {mulberry32} from '../lib/blackjack/cards.ts'
+import {canMerge, inkShell, joinFor, joinPieces, materialKey, placeIn, type Piece} from './merge.ts'
+import {celShade, inkShade, speckShade, spriteMap, type Sprite} from './shading.ts'
 
 export type Col = number | string
 export type Vec = [number, number, number]
@@ -12,6 +14,8 @@ export type Vec = [number, number, number]
 export type Opt = {
   /** Draw an ink outline. On by default for toon materials. */
   outline?: boolean
+  /** Outline weight as a multiple of the scene's own. 1 by default; 0.3 to 0.5 suits small parts. */
+  line?: number
   cast?: boolean
   receive?: boolean
   rx?: number
@@ -22,7 +26,37 @@ export type Opt = {
   parent?: THREE.Object3D
 }
 
-export type TableDef = {shape: 'half' | 'round' | 'rect'; felt: Col; rim: Col; leg: Col; line: Col}
+export type TableDef = {
+  shape: 'half' | 'round' | 'rect'
+  felt: Col
+  /** The padded rail round the edge, and the rest the dealer's cards lean on. */
+  rim: Col
+  /** The frame under the top, and the legs. */
+  leg: Col
+  /** Everything printed on the felt, and the inlay beside the rail. */
+  line: Col
+  /** Feet, collar and mouldings. A shade of `leg` by default. */
+  trim?: Col
+  /** Five chip colours. The player's stacks use the first three. */
+  chips?: Col[]
+  /** The stripes on the chips and the ring on their faces. */
+  chipMark?: Col
+  /** The card shoe and the discard tray. */
+  shoe?: Col
+  /** The tray that holds the dealer's chips. The colour of `leg` by default. */
+  tray?: Col
+  /** Round studs along the rail, in this colour. None by default. */
+  studs?: Col
+  /** The words left and right of the betting circle. */
+  words?: [string, string]
+  /**
+   * Paints on the felt, under the printed lines. One unit is a millimetre, with 0,0 at x = 0, z = 0 and
+   * y growing towards the player. The felt reaches at least x -1000 to 1000 and y -900 to 400.
+   */
+  paint?: (c: CanvasRenderingContext2D) => void
+}
+
+export type Expression = 'warm' | 'grin' | 'calm' | 'stern' | 'sly' | 'weary'
 
 export type DealerDef = {
   head: 'human' | 'robot' | 'mask' | 'lantern' | 'diver'
@@ -33,6 +67,24 @@ export type DealerDef = {
   hair: Col
   /** Eye colour. Robots, masks and lanterns glow in it. */
   eye: Col
+  /** What the face looks like at rest. 'warm' by default. */
+  expression?: Expression
+  /** 'vest': an open jacket over a waistcoat. 'coat': a uniform buttoned across. 'robe': crossed over, with wide sleeves. */
+  outfit?: 'vest' | 'coat' | 'robe'
+  /** What is worn at the throat. A bow tie by default, or nothing with a coat or a robe. */
+  neck?: 'bow' | 'tie' | 'scarf' | 'none'
+  /** The jacket's shirt, cuffs and collar. Off-white by default. */
+  shirt?: Col
+  /** Gloves in this colour. */
+  gloves?: Col
+  /** Buttons, epaulettes and buckles. */
+  metal?: Col
+  /** The dealer's head itself when it is a robot's, a lantern's frame or a diver's helmet. */
+  shell?: Col
+  /** Human heads only. A bun needs the hat to be 'none'. */
+  hairStyle?: 'short' | 'bob' | 'curly' | 'bun'
+  /** Human heads only. */
+  facialHair?: 'beard' | 'moustache'
 }
 
 export type SceneDef = {
@@ -44,10 +96,17 @@ export type SceneDef = {
   fog: [Col, number]
   /** Sky light, ground bounce light, strength. */
   hemi: [Col, Col, number]
-  /** The main light, which casts the shadows. A spot is a lamp near the table; otherwise it is a sun. */
-  key: {color: Col; power: number; pos: Vec; spot?: boolean}
+  /**
+   * The main light, which casts the shadows. A spot is a lamp near the table; otherwise it is a sun.
+   * `area` is how far a sun's shadows reach from the table, in metres (7 by default). Nothing beyond it
+   * casts or catches a shadow. A lamp's shadows always fill its cone, so it ignores this.
+   */
+  key: {color: Col; power: number; pos: Vec; spot?: boolean; area?: number}
   exposure: number
-  /** Glow strength, radius and brightness threshold. */
+  /**
+   * Glow strength, radius and brightness threshold. The threshold never acts below 1, which is as
+   * bright as a lit surface can get, so only things that give off light bloom.
+   */
   bloom: [number, number, number]
   /** Number of shading bands, and how dark the darkest one is (0 to 1). */
   steps: number
@@ -57,6 +116,11 @@ export type SceneDef = {
   table: TableDef
   dealer: DealerDef
   cardBack: Col
+  /**
+   * Paints the emblem on the card backs in place of the usual sun. 0,0 is the middle of the card, which
+   * reaches 200 either way across and 300 up and down. Fill and stroke start out in the pale line colour.
+   */
+  cardArt?: (c: CanvasRenderingContext2D) => void
   build: (k: Kit) => void
 }
 
@@ -70,8 +134,15 @@ export class Kit {
   readonly gradient: THREE.DataTexture
   readonly ink: THREE.MeshBasicMaterial
   readonly keyLight: THREE.DirectionalLight | THREE.SpotLight
+  /** The dealer's moving parts, for a scene to hang its own details on. Set by buildDealer. */
+  dealer?: {body: THREE.Group; head: THREE.Group; arms: THREE.Group}
+  /** Everything that makes up the table, for a scene to hang its own details on. Set by buildTable. */
+  table?: THREE.Group
   private readonly ticks: Tick[] = []
   private readonly mats = new Map<string, THREE.MeshToonMaterial>()
+  private readonly shells = new Map<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>()
+  /** What the batch being built has added so far. */
+  private batching: {parent: THREE.Object3D; meshes: THREE.Mesh[]} | null = null
 
   constructor(def: SceneDef, seed: number) {
     this.def = def
@@ -86,17 +157,14 @@ export class Kit {
     this.gradient.needsUpdate = true
 
     // Outlines are the object drawn again, slightly fatter, inside out.
-    const thickness = def.outline[1]
     this.ink = new THREE.MeshBasicMaterial({color: def.outline[0], side: THREE.BackSide})
-    this.ink.onBeforeCompile = shader => {
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>\ntransformed += normalize(normal) * ${thickness.toFixed(4)};`,
-      )
-    }
+    this.ink.onBeforeCompile = inkShade(def.outline[1])
 
     this.root.add(new THREE.HemisphereLight(def.hemi[0], def.hemi[1], def.hemi[2]))
 
+    const area = def.key.area ?? 7
+    // Stand the sun far enough back that everything inside the area is in front of it.
+    const reach = Math.max(16, area * 1.5)
     const target = new THREE.Object3D()
     target.position.set(0, 0.8, -0.5)
     this.root.add(target)
@@ -108,22 +176,25 @@ export class Kit {
     } else {
       const sun = new THREE.DirectionalLight(def.key.color, def.key.power)
       const camera = sun.shadow.camera
-      camera.left = camera.bottom = -7
-      camera.right = camera.top = 7
+      camera.left = camera.bottom = -area
+      camera.right = camera.top = area
       camera.near = 0.5
-      camera.far = 40
+      camera.far = reach * 2.5
       this.keyLight = sun
     }
     const key = this.keyLight
     const [x, y, z] = def.key.pos
     if (def.key.spot) key.position.set(x, y, z)
-    else key.position.set(x, y, z).normalize().multiplyScalar(16).add(target.position)
+    else key.position.set(x, y, z).normalize().multiplyScalar(reach).add(target.position)
     key.target = target
     key.castShadow = true
-    key.shadow.mapSize.set(2048, 2048)
+    // A cast shadow is as dark as the darkest band, so there is only one shadow tone.
+    key.shadow.intensity = 1 - def.floor
+    // A bigger area needs a bigger map to keep its edges clean.
+    const detail = !def.key.spot && area > 9 ? 4096 : 2048
+    key.shadow.mapSize.set(detail, detail)
     key.shadow.bias = -0.0006
     key.shadow.normalBias = 0.03
-    key.shadow.radius = 2.5
     this.root.add(key)
 
     this.sky()
@@ -159,6 +230,7 @@ export class Kit {
       if (cached) return cached
     }
     const material = new THREE.MeshToonMaterial({color, gradientMap: this.gradient, map: o.map ?? null})
+    material.onBeforeCompile = celShade
     if (o.emissive !== undefined) {
       material.emissive.set(o.emissive)
       material.emissiveIntensity = o.power ?? 1
@@ -195,9 +267,81 @@ export class Kit {
     mesh.rotation.set(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0)
     mesh.castShadow = o.cast ?? lit
     mesh.receiveShadow = o.receive ?? lit
-    if (o.outline ?? lit) mesh.add(new THREE.Mesh(geometry, this.ink))
+    if (o.outline ?? lit) mesh.add(this.outline(geometry, o.line))
     ;(o.parent ?? this.root).add(mesh)
+    this.batching?.meshes.push(mesh)
     return mesh
+  }
+
+  /** The ink outline of a shape. `add` does this for you; use it for a mesh made by hand, as a child of that mesh. */
+  outline(geometry: THREE.BufferGeometry, line = 1): THREE.Mesh {
+    let shells = this.shells.get(geometry)
+    if (!shells) this.shells.set(geometry, (shells = new Map()))
+    let shell = shells.get(line)
+    if (!shell) shells.set(line, (shell = inkShell(geometry, line)))
+    return new THREE.Mesh(shell, this.ink)
+  }
+
+  /**
+   * Everything added while `make` runs is fixed scenery. It is merged into a few big meshes, one per
+   * material, so a thousand planks cost a handful of draw calls. Do not keep or animate anything added
+   * in here. To batch the parts of something that moves, pass the moving group as `parent`.
+   *
+   * A batch inside a batch joins the outer one if both have the same parent, and stands alone if not.
+   */
+  batch(make: () => void, parent: THREE.Object3D = this.root): void {
+    const outer = this.batching
+    if (outer?.parent === parent) return make()
+    const meshes: THREE.Mesh[] = []
+    this.batching = {parent, meshes}
+    try {
+      make()
+    } finally {
+      this.batching = outer
+    }
+
+    type Pile = {pieces: Piece[]; material: THREE.Material; cast: boolean; receive: boolean; order: number}
+    const piles = new Map<string, Pile>()
+    const ink: Piece[] = []
+    const merged = new Set<THREE.Object3D>()
+    // Work out every place before moving anything, because pieces may sit inside one another.
+    for (const mesh of meshes) {
+      const matrix = canMerge(mesh) ? placeIn(mesh, parent) : null
+      if (!matrix) continue
+      merged.add(mesh)
+      const material = mesh.material as THREE.Material
+      const key = `${materialKey(material)}|${mesh.castShadow}|${mesh.receiveShadow}|${mesh.renderOrder}`
+      let pile = piles.get(key)
+      if (!pile) piles.set(key, (pile = {pieces: [], material, cast: mesh.castShadow, receive: mesh.receiveShadow, order: mesh.renderOrder}))
+      pile.pieces.push({geometry: mesh.geometry, matrix})
+      for (const child of mesh.children) {
+        if ((child as THREE.Mesh).material !== this.ink) continue
+        merged.add(child)
+        ink.push({geometry: (child as THREE.Mesh).geometry, matrix: placeIn(child, parent)!})
+      }
+    }
+    // Lights and see-through parts hung on a merged piece stay, moved up to the parent.
+    for (const mesh of merged) {
+      for (const child of [...mesh.children]) {
+        if (merged.has(child)) continue
+        const matrix = placeIn(child, parent)!
+        parent.add(child)
+        matrix.decompose(child.position, child.quaternion, child.scale)
+      }
+    }
+    for (const mesh of merged) {
+      mesh.removeFromParent()
+      this.shells.delete((mesh as THREE.Mesh).geometry)
+    }
+
+    for (const {pieces, material, cast, receive, order} of piles.values()) {
+      const mesh = new THREE.Mesh(joinFor(pieces, material), material)
+      mesh.castShadow = cast
+      mesh.receiveShadow = receive
+      mesh.renderOrder = order
+      parent.add(mesh)
+    }
+    if (ink.length) parent.add(new THREE.Mesh(joinPieces(ink, ['position', 'ink']), this.ink))
   }
 
   box(w: number, h: number, d: number, c: Col | THREE.Material, x: number, y: number, z: number, o?: Opt) {
@@ -253,7 +397,10 @@ export class Kit {
     return this.add(new THREE.ConeGeometry(r, h, 20, 1, true), material, x, y - h / 2, z, {...o, outline: false, cast: false})
   }
 
-  /** Drifting specks inside a box: dust, rain, snow, sparks, bubbles. */
+  /**
+   * Drifting specks inside a box: dust, rain, snow, sparks, bubbles. Those within about a metre of the
+   * eye fade out. `sprite` picks their shape; a streak leans the way it falls, and its size is its length.
+   */
   particles(
     count: number,
     color: Col,
@@ -261,21 +408,29 @@ export class Kit {
     center: Vec,
     box: Vec,
     velocity: Vec,
-    o: {sway?: number; add?: boolean; opacity?: number; fog?: boolean} = {},
+    o: {sway?: number; add?: boolean; opacity?: number; fog?: boolean; sprite?: Sprite} = {},
   ): THREE.Points {
     const positions = new Float32Array(count * 3)
     for (let i = 0; i < count * 3; i++) positions[i] = center[i % 3] + (this.rand() - 0.5) * box[i % 3]
+    const sprite = o.sprite ?? 'dot'
+    const petal = sprite === 'petal'
+    const lean = sprite === 'streak' ? Math.atan2(velocity[0], -velocity[1]) : 0
+    const turns = new Float32Array(count).fill(lean)
+    if (petal) for (let i = 0; i < count; i++) turns[i] = this.rand() * Math.PI * 2
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geometry.setAttribute('turn', new THREE.BufferAttribute(turns, 1))
     const material = new THREE.PointsMaterial({
       color,
       size,
+      map: spriteMap(sprite),
       transparent: true,
       opacity: o.opacity ?? 0.9,
       depthWrite: false,
       blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending,
       fog: o.fog ?? true,
     })
+    material.onBeforeCompile = speckShade
     const points = new THREE.Points(geometry, material)
     this.root.add(points)
     const moving = velocity.some(v => v !== 0) || o.sway
@@ -291,7 +446,9 @@ export class Kit {
             else if (value > low + box[axis]) value -= box[axis]
             positions[at] = value
           }
+          if (petal) turns[i] += (i % 2 ? 1.4 : -1.1) * delta
         }
+        if (petal) geometry.attributes.turn.needsUpdate = true
         geometry.attributes.position.needsUpdate = true
       })
     }
@@ -321,7 +478,11 @@ export class Kit {
       const shadow = (object as THREE.DirectionalLight).shadow
       if (shadow?.map) seen.add(shadow.map)
     })
+    // Outlines of things already taken away, such as cards from an earlier hand.
+    for (const shells of this.shells.values()) for (const shell of shells.values()) seen.add(shell)
+    this.shells.clear()
     seen.add(this.gradient)
+    seen.add(this.ink)
     for (const item of seen) item.dispose()
     this.root.removeFromParent()
     this.ticks.length = 0
