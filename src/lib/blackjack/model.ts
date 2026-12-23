@@ -145,4 +145,19 @@ export class DealerModel {
     }
     return ev
   }
+
+  /** Chances of winning, pushing and losing for a player who stands on `total`. Over 21 always loses. */
+  standOdds(total: number, dist: Float64Array): {win: number; push: number; loss: number} {
+    if (total > 21) return {win: 0, push: 0, loss: 1}
+    let win = dist[SLOT_BUST]
+    let push = 0
+    if (this.rules.push22) push += dist[SLOT_22]
+    else win += dist[SLOT_22]
+    for (let t = 17; t <= 21; t++) {
+      const p = dist[t - 17]
+      if (total > t) win += p
+      else if (total === t && total > this.rules.dealerWinsTiesUpTo) push += p
+    }
+    return {win, push, loss: 1 - win - push}
+  }
 }

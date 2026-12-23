@@ -178,7 +178,7 @@ export class Solver {
     return options
   }
 
-  decide(view: View, depth: number): Action {
+  private stateOf(view: View): State {
     let hard = 0
     let aces = 0
     const live: number[] = []
@@ -187,7 +187,7 @@ export class Solver {
       if (card.rank === 'A') aces++
       if (!spent) live.push(rankValue(card.rank) * 8 + SUITS.indexOf(card.suit))
     }
-    const state: State = {
+    return {
       hard,
       aces,
       count: view.hand.length,
@@ -197,20 +197,49 @@ export class Solver {
       peek: view.peek ? this.codeOf(view.peek.rank, view.peek.suit) : -1,
       used: view.abilitiesUsed,
     }
-    let best: Option | null = null
-    for (const option of this.options(state, depth)) {
-      if (!best || option.value > best.value + 1e-12) best = option
+  }
+
+  /** Every action open to the player with its expected payout, best first. */
+  evaluate(view: View, depth: number): Evaluation[] {
+    const evaluations: Evaluation[] = []
+    for (const option of this.options(this.stateOf(view), depth)) {
+      let action: Action
+      if (option.kind === 'ability') {
+        const index = view.hand.findIndex(
+          ({card, spent}) =>
+            !spent &&
+            rankValue(card.rank) === valueOf(option.code) &&
+            SUITS.indexOf(card.suit) === suitOf(option.code),
+        )
+        action = {type: 'ability', index}
+      } else {
+        action = {type: option.kind}
+      }
+      evaluations.push({action, value: option.value})
     }
-    if (!best || best.kind === 'stand') return {type: 'stand'}
-    if (best.kind === 'hit') return {type: 'hit'}
-    const code = best.code
-    const index = view.hand.findIndex(
-      ({card, spent}) =>
-        !spent && rankValue(card.rank) === valueOf(code) && SUITS.indexOf(card.suit) === suitOf(code),
-    )
-    return {type: 'ability', index}
+    // A stable sort keeps "stand" ahead of anything that only ties with it.
+    return evaluations.sort((a, b) => b.value - a.value)
+  }
+
+  decide(view: View, depth: number): Action {
+    return this.evaluate(view, depth)[0]?.action ?? {type: 'stand'}
+  }
+
+  /**
+   * How standing right now is expected to go, from what the player can see.
+   * `dealer` lists the chance of each dealer result: totals 17 to 21, then 22,
+   * a bust above 22, and a two-card 21.
+   */
+  standOutlook(view: View): {total: number; win: number; push: number; loss: number; dealer: number[]} {
+    const state = this.stateOf(view)
+    const {total} = score(state.hard, state.aces > 0)
+    const known = state.peek >= 0 ? valueOf(state.peek) : 0
+    const dist = this.model.dist(state.up, state.originalUp, tokensEarned(this.rules, state.used), known)
+    return {total, ...this.model.standOdds(total, dist), dealer: [...dist]}
   }
 }
+
+export type Evaluation = {action: Action; value: number}
 
 export type BotKind = 'novice' | 'casual' | 'expert'
 
