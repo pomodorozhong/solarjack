@@ -199,36 +199,40 @@ export class Solver {
     }
   }
 
-  /** Every action open to the player with its expected payout, best first. */
+  /**
+   * The actions open to the player with their expected payouts, best first. At
+   * depth 0, Survey and a Recycle into an unknown card can't be valued and are
+   * left out.
+   */
   evaluate(view: View, depth: number): Evaluation[] {
-    const evaluations: Evaluation[] = []
-    for (const option of this.options(this.stateOf(view), depth)) {
-      let action: Action
-      if (option.kind === 'ability') {
-        const index = view.hand.findIndex(
-          ({card, spent}) =>
-            !spent &&
-            rankValue(card.rank) === valueOf(option.code) &&
-            SUITS.indexOf(card.suit) === suitOf(option.code),
-        )
-        action = {type: 'ability', index}
-      } else {
-        action = {type: option.kind}
-      }
-      evaluations.push({action, value: option.value})
-    }
-    // A stable sort keeps "stand" ahead of anything that only ties with it.
-    return evaluations.sort((a, b) => b.value - a.value)
+    const options = this.options(this.stateOf(view), depth)
+    // Equal options can differ by a rounding error, so a later one only counts
+    // as better if it wins by more than that. "Stand" comes first.
+    let best = options[0]
+    for (const option of options) if (option.value > best.value + 1e-12) best = option
+    const ranked = [best, ...options.filter(option => option !== best).sort((a, b) => b.value - a.value)]
+    return ranked.flatMap(({kind, code, value}) => {
+      if (kind !== 'ability') return [{action: {type: kind}, value}]
+      // Cards with the same value and suit share one option but are separate actions.
+      const evaluations: Evaluation[] = []
+      view.hand.forEach(({card, spent}, index) => {
+        if (!spent && rankValue(card.rank) === valueOf(code) && SUITS.indexOf(card.suit) === suitOf(code)) {
+          evaluations.push({action: {type: 'ability', index}, value})
+        }
+      })
+      return evaluations
+    })
   }
 
   decide(view: View, depth: number): Action {
-    return this.evaluate(view, depth)[0]?.action ?? {type: 'stand'}
+    return this.evaluate(view, depth)[0].action
   }
 
   /**
    * How standing right now is expected to go, from what the player can see.
    * `dealer` lists the chance of each dealer result: totals 17 to 21, then 22,
-   * a bust above 22, and a two-card 21.
+   * a bust above 22, and a two-card 21. It assumes the dealer plays, which they
+   * don't when the player is over 21.
    */
   standOutlook(view: View): {total: number; win: number; push: number; loss: number; dealer: number[]} {
     const state = this.stateOf(view)

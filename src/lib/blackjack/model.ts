@@ -151,13 +151,15 @@ export class DealerModel {
     if (total > 21) return {win: 0, push: 0, loss: 1}
     let win = dist[SLOT_BUST]
     let push = 0
+    let loss = dist[SLOT_NATURAL]
     if (this.rules.push22) push += dist[SLOT_22]
     else win += dist[SLOT_22]
     for (let t = 17; t <= 21; t++) {
       const p = dist[t - 17]
       if (total > t) win += p
       else if (total === t && total > this.rules.dealerWinsTiesUpTo) push += p
+      else loss += p
     }
-    return {win, push, loss: 1 - win - push}
+    return {win, push, loss}
   }
 }

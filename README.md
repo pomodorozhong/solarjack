@@ -5,7 +5,7 @@ An incremental + blackjack game that runs in the browser.
 The site has three pages:
 
 - **The table** (`index.html`): play blackjack against the dealer. It shows only what a player is meant to see.
-- **The debug table** (`debug.html`): the same game with everything showing, for development. It shows the dealer's hole card, the next cards in the deck, the expected payout of every action, the odds of standing, and a log of everything that happened, including the dealer's cheats. You can switch between rule sets and replay a deck from its seed.
+- **The debug table** (`debug.html`): the same game with everything showing, for development. It shows the dealer's hole card, the next cards in the deck, the expected payout of every action, the odds of standing, counters for the dealer's cheats, and a log of the hand. You can switch between rule sets and replay a deck from its seed.
 - **The multiplayer prototype** (`p2p.html`): an earlier experiment that connects players directly to each other with [Trystero](https://trystero.dev/), with no game server. Each player is a dot on a shared field, and there's a chat box. It isn't connected to the blackjack game yet.
 
 It's a static site, hosted on GitHub Pages. The blackjack rules, the Solarpunk suits and the dealer's cheats live in `src/lib/blackjack`. See [docs/blackjack.md](docs/blackjack.md) for the design and the simulation results.

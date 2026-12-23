@@ -2,7 +2,7 @@
 
 import './style.css'
 import {SUIT_INFO, SUITS} from './lib/blackjack/cards.ts'
-import {abilityOf, dealerScore, dealerTokens, handScore, legalActions, viewOf} from './lib/blackjack/engine.ts'
+import {abilityOf, dealerScore, dealerTokens, handScore, legalActions, needsReshuffle, viewOf} from './lib/blackjack/engine.ts'
 import {button, cardBack, cardFace, cardName, h, handCardFace, resultText} from './ui/dom.ts'
 import {deal, newSession, play, PRESETS} from './ui/session.ts'
 
@@ -54,7 +54,8 @@ const render = (): HTMLElement[] => {
   const over = round.phase === 'done'
   const legal = legalActions(round)
   const player = handScore(round.player)
-  const peek = viewOf(round).peek
+  // Once the hand is over, a surveyed card only matters if the next hand uses the same deck.
+  const peek = over && needsReshuffle(round.shoe) ? null : viewOf(round).peek
 
   // Dealer: the hole card stays face down until the hand is over.
   const dealerCards = round.dealer.map((card, index) => (over || index === 0 ? cardFace(card) : cardBack()))

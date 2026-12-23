@@ -8,6 +8,7 @@ import {
   dealerScore,
   dealerTokens,
   handScore,
+  needsReshuffle,
   viewOf,
   type Action,
   type Round,
@@ -134,7 +135,9 @@ const render = (): HTMLElement[] => {
       ],
     ),
   )
-  const rules = panel('Rules', h('pre', 'overflow-x-auto text-xs text-slate-300', JSON.stringify(session.rules, null, 2)))
+  // JSON has no Infinity and would print it as null.
+  const rulesText = JSON.stringify(session.rules, (_, value) => (value === Infinity ? 'unlimited' : value), 2)
+  const rules = panel('Rules', h('pre', 'overflow-x-auto text-xs text-slate-300', rulesText))
 
   if (!round) {
     return [...top, h('div', '', button('Deal', PRIMARY, () => (deal(session), rerender()))), stats, rules]
@@ -188,7 +191,7 @@ const render = (): HTMLElement[] => {
           'div',
           'flex flex-col gap-1',
           handCardFace(handCard),
-          h('span', 'text-center text-xs text-slate-400', abilityOf(handCard) ?? 'spent'),
+          h('span', 'text-center text-xs text-slate-400', abilityOf(handCard) ?? 'no ability'),
         ),
       ),
     ),
@@ -200,7 +203,8 @@ const render = (): HTMLElement[] => {
 
   const deckCards = round.shoe.cards
   const deck = panel(
-    `Deck · ${deckCards.length} cards left, next to be drawn first`,
+    `Deck · ${deckCards.length} cards left, ` +
+      (over && needsReshuffle(round.shoe) ? 'will be reshuffled before the next hand' : 'next to be drawn first'),
     h('p', 'font-mono text-sm break-words text-slate-300', deckCards.slice(-16).reverse().map(cardName).join('  ')),
   )
 
@@ -208,22 +212,39 @@ const render = (): HTMLElement[] => {
 
   if (!over) {
     const best = evaluations[0].value
+    // Legal actions the solver can't value at this depth can still be played.
+    const unvalued = view.legal.filter(
+      action =>
+        !evaluations.some(
+          ({action: known}) =>
+            known.type === action.type &&
+            (known.type !== 'ability' || action.type !== 'ability' || known.index === action.index),
+        ),
+    )
     panels.push(
       panel(
         `Actions · expected payout, best play ${signedPercent(best)}`,
         table(
           ['Action', 'Expected payout', 'Behind best', ''],
-          evaluations.map(({action, value}) => [
-            actionLabel(round, action),
-            signedPercent(value),
-            value === best ? 'best' : signedPercent(value - best),
-            button('Do it', SECONDARY, () => act(action)),
-          ]),
+          [
+            ...evaluations.map(({action, value}) => [
+              actionLabel(round, action),
+              signedPercent(value),
+              best - value < 1e-9 ? 'best' : signedPercent(value - best),
+              button('Do it', SECONDARY, () => act(action)),
+            ]),
+            ...unvalued.map(action => [
+              actionLabel(round, action),
+              'needs planning ahead',
+              '-',
+              button('Do it', SECONDARY, () => act(action)),
+            ]),
+          ],
         ),
         h(
           'p',
           'text-xs text-slate-500',
-          'Payout is per unit bet, from what the player can see, assuming best play afterwards. Draws are treated as coming from a full deck.',
+          `Payout is per unit bet, from what the player can see (not the hole card or the deck above). It plans ${depth} unknown draw${depth === 1 ? '' : 's'} ahead, then assumes at most one more hit. Draws are treated as coming from a full deck.`,
         ),
       ),
     )
@@ -234,8 +255,17 @@ const render = (): HTMLElement[] => {
       panel(
         `If the player stands now on ${outlook.total}`,
         table(['Win', 'Push', 'Loss'], [[percent(outlook.win), percent(outlook.push), percent(outlook.loss)]]),
-        h('h3', LABEL, 'Where the dealer ends up'),
-        table(names, [outlook.dealer.map(p => percent(p))]),
+        ...(outlook.total > 21
+          ? [h('p', 'text-xs text-slate-500', "The player is over 21, so standing loses and the dealer doesn't draw.")]
+          : [
+              h('h3', LABEL, 'Where the dealer ends up'),
+              table(names, [outlook.dealer.map(p => percent(p))]),
+              h(
+                'p',
+                'text-xs text-slate-500',
+                'Chances are from what the player can see, so they do not use the hole card or the deck shown above. Draws are treated as coming from a full deck.',
+              ),
+            ]),
       ),
     )
   } else if (round.result) {

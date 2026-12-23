@@ -14,10 +14,18 @@ export const h = <K extends keyof HTMLElementTagNameMap>(
   return element
 }
 
+let lastClicked = ''
+
 export const button = (label: string, className: string, onClick: () => void): HTMLButtonElement => {
   const element = h('button', className, label)
   element.type = 'button'
-  element.addEventListener('click', onClick)
+  element.addEventListener('click', event => {
+    // Pages re-render on every click, so the second half of a double-click can
+    // land on a different button that took the first one's place. Ignore it.
+    if (event.detail > 1 && label !== lastClicked) return
+    lastClicked = label
+    onClick()
+  })
   return element
 }
 
