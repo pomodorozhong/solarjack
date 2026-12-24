@@ -101,6 +101,18 @@ const print = (k: Kit, t: TableDef, edge: Edge[]): THREE.Mesh => {
 const CHIP_R = 0.047
 const CHIP_H = 0.013
 
+/** One of the pale blocks set into a chip's edge. Its outer side follows the chip, or its corners would dent the outline. */
+const chipInlay = () => {
+  const block = new THREE.BoxGeometry(0.018, CHIP_H - 0.002, 0.012, 4, 1, 1)
+  const {position} = block.attributes
+  for (let i = 0; i < position.count; i++) {
+    const [x, z] = [position.getX(i), position.getZ(i)]
+    if (z > 0) position.setZ(i, Math.sqrt((CHIP_R + 0.0004) ** 2 - x * x) - (CHIP_R - 0.0052))
+  }
+  block.computeVertexNormals()
+  return block
+}
+
 /** A stack of chips with one outline round all of it and a hairline between chips. */
 const chipStack = (k: Kit, colors: Col[], mark: Col, x: number, y: number, z: number, count: number, turn: number) => {
   const o = {parent: k.table, outline: false}
@@ -109,14 +121,15 @@ const chipStack = (k: Kit, colors: Col[], mark: Col, x: number, y: number, z: nu
   // The core also throws the shadow for the whole stack.
   const core = k.cyl(CHIP_R - 0.003, CHIP_R - 0.003, height - 0.002, k.ink.color.getStyle(), x, y + height / 2, z, {...o, seg: 20})
   core.add(k.outline(new THREE.CylinderGeometry(CHIP_R, CHIP_R, height, 24), 0.5))
+  const inlay = chipInlay()
   for (let i = 0; i < count; i++) {
     const at = y + (i + 0.5) * CHIP_H
     // Real stacks are never quite straight.
-    const [dx, dz] = [Math.sin(i * 2.3 + turn) * 0.0015, Math.cos(i * 3.1 + turn) * 0.0015]
+    const [dx, dz] = [Math.sin(i * 2.3 + turn) * 0.0008, Math.cos(i * 3.1 + turn) * 0.0008]
     k.cyl(CHIP_R, CHIP_R, CHIP_H - 0.0025, colors[i % colors.length], x + dx, at, z + dz, {...o, seg: 24, cast: false})
     for (let n = 0; n < 6; n++) {
       const a = turn + i * 0.4 + (n / 6) * PI * 2
-      k.box(0.018, CHIP_H - 0.002, 0.012, mark, x + dx + Math.cos(a) * (CHIP_R - 0.0052), at, z + dz + Math.sin(a) * (CHIP_R - 0.0052), {...o, ry: PI / 2 - a, cast: false})
+      k.add(inlay, mark, x + dx + Math.cos(a) * (CHIP_R - 0.0052), at, z + dz + Math.sin(a) * (CHIP_R - 0.0052), {...o, ry: PI / 2 - a, cast: false})
     }
   }
   const top = {...o, cast: false, seg: 20}

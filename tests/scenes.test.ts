@@ -206,6 +206,73 @@ test("a robe's forearm comes out of the middle of an open cuff", () => {
   kit.dispose()
 })
 
+/** What is drawn inside a group right now, and the space it fills. */
+const drawnIn = (group: THREE.Object3D) => {
+  const meshes: THREE.Mesh[] = []
+  const space = new THREE.Box3()
+  group.updateWorldMatrix(true, true)
+  group.traverseVisible(object => {
+    if (!(object as THREE.Mesh).isMesh) return
+    meshes.push(object as THREE.Mesh)
+    space.expandByObject(object, true)
+  })
+  return {meshes, size: space.getSize(new THREE.Vector3()), space}
+}
+
+test('every dealer blinks with both eyes', () => {
+  for (const head of ['human', 'robot', 'mask', 'lantern', 'diver'] as const) {
+    const kit = new Kit(SCENES[0], 1)
+    buildDealer(kit, {...SCENES[0].dealer, head, hat: 'none', eye: '#12ab34'})
+    const {eyes} = kit.dealer!
+    // The first blink is at its deepest 2.1 seconds in.
+    kit.update(1, 0)
+    const open = drawnIn(eyes)
+    assert.ok(open.meshes.length > 0, `${head}: the eyes are drawn somewhere else`)
+    assert.ok(open.space.min.x < -0.03 && open.space.max.x > 0.03, `${head}: an eye is missing`)
+    kit.update(2.1, 0)
+    const shut = drawnIn(eyes)
+    assert.ok(shut.meshes.length > 0, `${head}: nothing is left of the shut eyes`)
+    assert.ok(shut.size.y < open.size.y * 0.6, `${head}: the eyes stay open`)
+    // Nothing in the head outside the group may still show the open eye.
+    if (head === 'human') {
+      const iris = kit.mat('#12ab34')
+      kit.dealer!.head.traverseVisible(object => assert.notEqual((object as THREE.Mesh).material, iris, 'an iris shows through the shut lid'))
+    }
+    kit.update(3, 0)
+    assert.ok(drawnIn(eyes).size.y > open.size.y * 0.95, `${head}: the eyes do not open again`)
+    kit.dispose()
+  }
+})
+
+test('whatever moves while the dealer waits carries something you can see', () => {
+  for (const head of ['human', 'robot', 'mask', 'lantern', 'diver'] as const) {
+    const kit = new Kit(SCENES[0], 1)
+    buildDealer(kit, {...SCENES[0].dealer, head, hat: 'none'})
+    const {body, arms} = kit.dealer!
+    const places = new Map<THREE.Object3D, THREE.Matrix4>()
+    const moved = new Set<THREE.Object3D>()
+    for (let time = 0; time < 8; time += 0.05) {
+      kit.update(time, 0.05)
+      for (const part of [body, arms]) {
+        part.traverse(object => {
+          object.updateMatrix()
+          const last = places.get(object)
+          if (last && !last.equals(object.matrix)) moved.add(object)
+          places.set(object, object.matrix.clone())
+        })
+      }
+    }
+    for (const part of moved) {
+      part.traverse(object => (object.visible = true))
+      assert.ok(drawnIn(part).meshes.length > 0, `${head}: a part moves with nothing in it`)
+    }
+    assert.ok([...moved].some(part => part.parent === arms), `${head}: no finger taps`)
+    // The body, the head and at least one part of the eyes.
+    assert.ok([...moved].filter(part => part.parent !== arms).length >= 3, `${head}: something keeps still`)
+    kit.dispose()
+  }
+})
+
 const emptyKit = () => {
   const kit = new Kit(SCENES[0], 1)
   const before = kit.root.children.length

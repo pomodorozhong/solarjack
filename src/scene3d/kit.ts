@@ -150,7 +150,7 @@ export class Kit {
   readonly ink: THREE.MeshBasicMaterial
   readonly keyLight: THREE.DirectionalLight | THREE.SpotLight
   /** The dealer's moving parts, for a scene to hang its own details on. Set by buildDealer. */
-  dealer?: {body: THREE.Group; head: THREE.Group; arms: THREE.Group}
+  dealer?: {body: THREE.Group; head: THREE.Group; arms: THREE.Group; eyes: THREE.Group}
   /** Everything that makes up the table, for a scene to hang its own details on. Set by buildTable. */
   table?: THREE.Group
   private readonly ticks: Tick[] = []

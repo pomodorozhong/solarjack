@@ -15,6 +15,9 @@ const [W, H] = [512, 720]
 const LINE = 9
 const ROUND = 40
 
+/** Wind's own sky blue is nearly as light as the paper, so a card wears it deeper. The other suits stand out as they are. */
+const INKS: Record<Suit, {color: string; ink: string}> = {...SUIT_INFO, wind: {color: '#38A6CC', ink: '#0F4A60'}}
+
 const box = (c: Pen, inset: number, radius: number) => {
   c.beginPath()
   c.roundRect(inset, inset, W - inset * 2, H - inset * 2, radius)
@@ -147,7 +150,7 @@ const signs: Record<Suit, (c: Pen, color: string, ink: string) => void> = {
 }
 
 const sign = (c: Pen, suit: Suit, x: number, y: number, size: number) => {
-  const {color, ink} = SUIT_INFO[suit]
+  const {color, ink} = INKS[suit]
   c.save()
   c.translate(x, y)
   c.scale(size / 100, size / 100)
@@ -172,7 +175,7 @@ const picture = (paint: (c: Pen) => void): THREE.CanvasTexture => {
 
 const drawFace = (card: Card, line: string) =>
   picture(c => {
-    const {color, ink} = SUIT_INFO[card.suit]
+    const {color, ink} = INKS[card.suit]
     // The whole canvas is the line's colour, so the card's thin sides come out dark as well.
     c.fillStyle = line
     c.fillRect(0, 0, W, H)

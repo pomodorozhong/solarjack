@@ -61,6 +61,8 @@ const showHand = () => {
   $<HTMLButtonElement>('hit').disabled = over || handScore(round.player).total > 21
   $<HTMLButtonElement>('stand').disabled = over
   $('deal').hidden = !over
+  // The result needs the hint's room, unless the window is wide enough for both.
+  $('hint').classList.toggle('lg:block', !over)
   if (!round) return
   const you = handScore(round.player).total
   const dealer = over ? dealerScore(round.dealer).total : `${dealerScore([round.dealer[0]]).total} showing`

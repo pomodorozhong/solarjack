@@ -53,12 +53,17 @@ export const faceOf = (): Front => frontOf(SKULL, 2.2)
 
 const EYE = {x: 0.061, y: 0.006}
 
-/** Shuts something for a moment every few seconds, sometimes twice. */
-const blinker = (k: Kit, eyes: THREE.Object3D, least = 0.07) =>
+/** Shuts the eyes for a moment every few seconds, sometimes twice. Each part comes with its height when shut, where 1 is open and 0 is gone. */
+const blinker = (k: Kit, parts: [part: THREE.Object3D, shut: number][]) =>
   k.tick(time => {
     const beat = time % 7.3
-    const shut = Math.max(0, ...[2.1, 5.6, 5.95].map(at => 1 - Math.abs(beat - at) / 0.09))
-    eyes.scale.y = 1 - (1 - least) * Math.min(1, shut * 1.6)
+    const near = Math.max(0, ...[2.1, 5.6, 5.95].map(at => 1 - Math.abs(beat - at) / 0.09))
+    for (const [part, shut] of parts) {
+      const height = 1 - (1 - shut) * Math.min(1, near * 1.6)
+      // Something flat still shows as a broken thread, and a height of exactly 0 has no right way up.
+      part.visible = height !== 0
+      part.scale.y = height || 0.01
+    }
   })
 
 export const buildDealer = (k: Kit, d: DealerDef) => {
@@ -66,17 +71,19 @@ export const buildDealer = (k: Kit, d: DealerDef) => {
   const body = new THREE.Group()
   const arms = new THREE.Group()
   const head = new THREE.Group()
+  const eyes = new THREE.Group()
   body.position.z = arms.position.z = DEALER_Z
   head.position.set(0, HEAD_Y, 0.02)
   head.scale.setScalar(1.1)
+  head.add(eyes)
   body.add(head)
   k.root.add(body, arms)
-  k.dealer = {body, head, arms}
+  k.dealer = {body, head, arms, eyes}
 
   k.batch(() => buildBody(k, d, body), body)
   buildArms(k, d, arms)
   k.batch(() => {
-    buildHead(k, d, head)
+    buildHead(k, d, head, eyes)
     buildHat(k, d, head)
   }, head)
 
@@ -162,11 +169,12 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
   }
 
   if (robot) {
-    // A lit dial on the breast.
-    const y = 1.2
-    const x = -0.17
-    k.cyl(0.026, 0.026, 0.016, skin, x, y, front(x, y) + 0.004, {...small, rx: PI / 2, ry: -0.5, seg: 18})
-    k.cyl(0.017, 0.017, 0.02, k.glow(d.eye, 1.6), x - 0.002, y, front(x, y) + 0.006, {...o, rx: PI / 2, ry: -0.5, seg: 16, outline: false, cast: false})
+    // A lit dial on the breast. Its case is deep enough to stand clear of a lapel, whose edge runs behind it.
+    const [x, y] = [-0.173, 1.2]
+    const deep = outfit === 'robe' ? 0.012 : 0.028
+    const back = front(x, y) - 0.006
+    k.cyl(0.024, 0.024, deep + 0.006, skin, x, y, back + (deep + 0.006) / 2, {...small, rx: PI / 2, seg: 20})
+    k.cyl(0.0165, 0.0165, 0.004, k.glow(d.eye, 1.6), x, y, front(x, y) + deep - 0.001, {...o, rx: PI / 2, seg: 18, outline: false, cast: false})
   }
 
   // The collar, and what is worn at it.
@@ -339,16 +347,18 @@ const buildArms = (k: Kit, d: DealerDef, arms: THREE.Group) => {
 
 // --- Heads -----------------------------------------------------------------------
 
-const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
+const buildHead = (k: Kit, d: DealerDef, head: THREE.Group, eyes: THREE.Group) => {
   const o = {parent: head}
   const flat = {...o, outline: false, cast: false}
   const small = {...o, cast: false, line: 0.35}
   const look = LOOKS[d.expression ?? 'warm']
   const face = faceOf()
-  const eyes = new THREE.Group()
   eyes.position.y = EYE.y
-  head.add(eyes)
   const inEyes = {parent: eyes, outline: false, cast: false}
+  // The head is one batch, which would take the eyes into itself and leave the blink nothing to move.
+  // So whatever blinks is batched again under its own group, both sides at once to save draws.
+  const blinking = (make: (side: number) => void, group = eyes) => k.batch(() => [-1, 1].forEach(make), group)
+  let blink: [THREE.Object3D, number][] = [[eyes, 0.14]]
   /** A flattened ball: eyes, cheeks, painted spots. */
   const spot = (c: Col | THREE.Material, x: number, y: number, z: number, w: number, h: number, thick: number, opt: object = flat) => {
     const mesh = k.ball(1, c, x, y, z, opt)
@@ -371,26 +381,36 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       for (const side of [-1, 1]) {
         spot(d.skin, side * 0.16, -0.012, -0.012, 0.022, 0.036, 0.024, {...o, line: 0.6})
         spot(dark, side * 0.168, -0.012, 0.004, 0.01, 0.02, 0.012)
-        const x = side * EYE.x
-        const z = face(x, EYE.y)
-        const eye = new THREE.Group()
-        eye.position.set(x, 0, z - 0.004)
-        eye.rotation.y = side * 0.32
-        eyes.add(eye)
-        const e = {...inEyes, parent: eye}
-        spot('#fbf7ee', 0, 0, 0, 0.0285, 0.035, 0.011, e)
-        spot(d.eye, -side * 0.004, -0.002, 0.005, 0.0185, 0.0255, 0.0095, e)
-        spot(k.glow('#ffffff', 0.95), -side * 0.004 + 0.007, 0.0085, 0.0125, 0.0062, 0.0072, 0.004, e)
-        // The lid, and the lash line along its edge.
-        const low = 0.034 - look.lid * 0.05
-        const lashAt = (t: number): Vec => [t * 0.03, low - t * t * 0.02, 0.012 - t * t * 0.007]
-        if (look.lid > 0.05) spot(d.skin, 0, (0.038 + low) / 2, 0.002, 0.0295, (0.038 - low) / 2 + 0.003, 0.0125, e)
-        k.add(tube([-1, -0.5, 0, 0.5, 1].map(lashAt), [0.0035, 0.005, 0.0056, 0.005, 0.0035], 8, 3), lash, 0, 0, 0, e)
         // Brows.
         const by = 0.064 + look.lift
         const brow = (x0: number): [number, number] => [side * x0, by + look.tilt * (0.062 - x0) * 0.55 - ((x0 - 0.062) / 0.036) ** 2 * 0.007]
         stroke([brow(0.028), brow(0.062), brow(0.098)], [0.0082, 0.0082, 0.004], d.hair, 0.003)
       }
+      // The eyeballs with their lids, and the lash lines along the edges of the lids.
+      const [balls, lashes] = [new THREE.Group(), new THREE.Group()]
+      eyes.add(balls, lashes)
+      const low = 0.034 - look.lid * 0.05
+      const socket = (group: THREE.Group, side: number) => {
+        const x = side * EYE.x
+        const eye = new THREE.Group()
+        eye.position.set(x, 0, face(x, EYE.y) - 0.004)
+        eye.rotation.y = side * 0.32
+        group.add(eye)
+        return {...inEyes, parent: eye}
+      }
+      blinking(side => {
+        const e = socket(balls, side)
+        spot('#fbf7ee', 0, 0, 0, 0.0285, 0.035, 0.011, e)
+        spot(d.eye, -side * 0.004, -0.002, 0.005, 0.0185, 0.0255, 0.0095, e)
+        spot(k.glow('#ffffff', 0.95), -side * 0.004 + 0.007, 0.0085, 0.0125, 0.0062, 0.0072, 0.004, e)
+        if (look.lid > 0.05) spot(d.skin, 0, (0.038 + low) / 2, 0.002, 0.0295, (0.038 - low) / 2 + 0.003, 0.0125, e)
+      }, balls)
+      blinking(side => {
+        const lashAt = (t: number): Vec => [t * 0.03, low - t * t * 0.02, 0.012 - t * t * 0.007]
+        k.add(tube([-1, -0.5, 0, 0.5, 1].map(lashAt), [0.0035, 0.005, 0.0056, 0.005, 0.0035], 8, 3), lash, 0, 0, 0, socket(lashes, side))
+      }, lashes)
+      // Shut, the eyeball is gone and the lash line has come down over it, curving the other way.
+      blink = [[balls, 0], [lashes, -0.6]]
       k.add(tube([[0, 0.004, face(0, 0) - 0.006], [0, -0.028, face(0, -0.03) + 0.009], [0, -0.041, face(0, -0.04) + 0.011]], [0.009, 0.013, 0.0165], 10), d.skin, 0, 0, 0, {...small, line: 0.3})
       if (look.open) {
         const w = look.wide
@@ -410,10 +430,9 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       k.rbox(0.255, 0.135, 0.012, dark, 0, 0.03, 0.1425, {...o, cast: false, line: 0.5})
       k.rbox(0.23, 0.11, 0.03, screen, 0, 0.03, 0.136, {...flat})
       eyes.position.set(0, 0.034, 0)
+      // The shape of the lit eyes carries the expression.
+      blinking(side => k.rbox(0.042, 0.05 * (1 - look.lid * 0.9), 0.012, glow, side * 0.056, 0, 0.149, {...inEyes, rz: side * (0.12 - look.tilt) * 0.8}))
       for (const side of [-1, 1]) {
-        // The shape of the lit eyes carries the expression.
-        const lid = {...inEyes, rz: side * (0.12 - look.tilt) * 0.8}
-        k.rbox(0.042, 0.05 * (1 - look.lid * 0.9), 0.012, glow, side * 0.056, 0, 0.149, lid)
         k.cyl(0.042, 0.042, 0.03, dark, side * 0.16, 0.02, 0, {...o, rz: PI / 2, seg: 20, line: 0.6})
         k.cyl(0.024, 0.024, 0.042, shell, side * 0.162, 0.02, 0, {...small, rz: PI / 2, seg: 16})
         for (const y of [-0.075, 0.112]) k.ball(0.008, dark, side * 0.128, y, 0.13, {...flat})
@@ -440,11 +459,11 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
         const z = face(x, EYE.y) + 0.023
         const slant = side * (0.11 - look.tilt * 0.4)
         spot(paint, x, 0.004, z - 0.002, 0.036, 0.0165 * (1.1 - look.lid * 0.5), 0.008, {...flat, rz: slant})
-        spot(k.glow(d.eye, 1.9), x - side * 0.003, 0, z + 0.003, 0.0125, 0.0115, 0.0065, inEyes)
         stroke([[side * 0.024, 0.006], [x, 0.0245], [side * 0.1, 0.008]], [0.003, 0.0055, 0.0025], paint, 0.024)
         spot(d.accent, x, 0.082 + look.lift, face(x, 0.082) + 0.022, 0.021, 0.0105, 0.005, {...flat, rz: slant})
         stroke([[side * 0.112, -0.03], [side * 0.082, -0.05], [side * 0.106, -0.078]], [0.002, 0.0062, 0.002], d.accent, 0.022)
       }
+      blinking(side => spot(k.glow(d.eye, 1.9), side * 0.057, 0, face(0.06, EYE.y) + 0.026, 0.0125, 0.0115, 0.0065, inEyes))
       k.add(tube([[0, 0.03, face(0, 0.03) + 0.018], [0, -0.03, face(0, -0.03) + 0.032], [0, -0.046, face(0, -0.046) + 0.03]], [0.008, 0.013, 0.016], 10), d.skin, 0, 0, 0, {...small, line: 0.3})
       spot(d.accent, 0, -0.103, face(0, -0.1) + 0.021, 0.026, 0.0125, 0.007)
       mouth(-0.101, d.mouth ?? paint, 0.027)
@@ -464,9 +483,11 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       k.add(flame([[-0.118, 0.01, 0.004], [-0.105, 0.019, 0.005], [-0.098, 0.011, 0.005], [-0.088, 0.002, 0.002]]), k.glow('#ffe9a8', 1.25), 0, 0, 0.106, flat)
       const dark = k.glow('#24130a', 1)
       eyes.position.y = 0.03
-      for (const side of [-1, 1]) {
+      blinking(side => {
         spot(dark, side * 0.036, 0, 0.1, 0.0145, 0.024 * (1.1 - look.lid * 0.7), 0.006, inEyes)
         spot(k.glow('#ffffff', 0.95), side * 0.036 + 0.004, 0.009, 0.106, 0.0045, 0.0055, 0.002, inEyes)
+      })
+      for (const side of [-1, 1]) {
         k.add(tube([[side * 0.016, 0.068 + look.lift + look.tilt * 0.02, 0.1], [side * 0.052, 0.068 + look.lift - look.tilt * 0.02, 0.1]], [0.005, 0.0035], 8), dark, 0, 0, 0, flat)
       }
       k.add(tube([-1, 0, 1].map(t => [t * 0.022, -0.012 + (t * t - 0.5) * 0.014 * look.smile, 0.101]), [0.003, 0.0045, 0.003], 8), dark, 0, 0, 0, flat)
@@ -494,7 +515,7 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       k.cyl(0.118, 0.128, 0.05, dark, 0, 0, 0.175, {...o, rx: PI / 2, seg: 32, line: 0.7})
       k.cyl(0.098, 0.098, 0.052, k.mat(tint(d.eye, -0.86), {emissive: d.eye, power: 0.07}), 0, 0, 0.178, {...flat, rx: PI / 2, seg: 32})
       const glow = k.glow(d.eye, 1.35)
-      for (const side of [-1, 1]) spot(glow, side * 0.038, 0, 0.204, 0.0155, 0.026 * (1.1 - look.lid * 0.7), 0.005, inEyes)
+      blinking(side => spot(glow, side * 0.038, 0, 0.204, 0.0155, 0.026 * (1.1 - look.lid * 0.7), 0.005, inEyes))
       k.add(tube([-1, 0, 1].map(t => [t * 0.026, -0.045 + (t * t - 0.5) * 0.018 * look.smile, 0.204]), [0.003, 0.0045, 0.003], 8), glow, 0, 0, 0, flat)
       // A curved gleam on the glass.
       k.add(tube([[-0.076, 0.012, 0.207], [-0.062, 0.05, 0.207], [-0.03, 0.074, 0.207]], [0.003, 0.0065, 0.003], 8), '#f4fbff', 0, 0, 0, flat)
@@ -512,7 +533,7 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       break
     }
   }
-  blinker(k, eyes)
+  blinker(k, blink)
 }
 
 /** Turns a face's shading partly to the front, as an animator would, so light falls on it in one clean shape. */
