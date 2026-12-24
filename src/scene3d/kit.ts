@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {mulberry32} from '../lib/blackjack/cards.ts'
 import {canMerge, inkShell, joinFor, joinPieces, materialKey, placeIn, type Piece} from './merge.ts'
-import {celShade, inkShade, speckShade, spriteMap, type Sprite} from './shading.ts'
+import {celShade, inkShade, speckShade, spriteMap, STEPPED, type Sprite} from './shading.ts'
 
 export type Col = number | string
 export type Vec = [number, number, number]
@@ -85,6 +85,16 @@ export type DealerDef = {
   hairStyle?: 'short' | 'bob' | 'curly' | 'bun'
   /** Human heads only. */
   facialHair?: 'beard' | 'moustache'
+  /** False leaves out the hair over the forehead, for a scene that builds a hat of its own. The temples stay. */
+  fringe?: boolean
+  /** How tall the flame inside a lantern head burns. 1 by default, low enough for a beard to hide it; 1.9 reaches the mouth. */
+  flame?: number
+  /** The mouth of a human or a mask. */
+  mouth?: Col
+  /** The bow tie, tie or scarf. The colour of `accent` by default. */
+  tie?: Col
+  /** The border round a hood's opening and along its shoulder cape. A shade of `cloth` by default. */
+  hem?: Col
 }
 
 export type SceneDef = {
@@ -100,8 +110,13 @@ export type SceneDef = {
    * The main light, which casts the shadows. A spot is a lamp near the table; otherwise it is a sun.
    * `area` is how far a sun's shadows reach from the table, in metres (7 by default). Nothing beyond it
    * casts or catches a shadow. A lamp's shadows always fill its cone, so it ignores this.
+   *
+   * `step`, for a spot, makes its light fall in flat zones with crisp edges in place of a fade: as bright
+   * everywhere as it is at the middle of the table, then one dimmer ring, then nothing. `reach` is how many
+   * metres from the lamp the ring ends, 2.6 times as far as the table by default. The bright part is the
+   * inner 55% of the reach and the inner three quarters of the cone.
    */
-  key: {color: Col; power: number; pos: Vec; spot?: boolean; area?: number}
+  key: {color: Col; power: number; pos: Vec; spot?: boolean; area?: number; step?: boolean; reach?: number}
   exposure: number
   /**
    * Glow strength, radius and brightness threshold. The threshold never acts below 1, which is as
@@ -141,6 +156,8 @@ export class Kit {
   private readonly ticks: Tick[] = []
   private readonly mats = new Map<string, THREE.MeshToonMaterial>()
   private readonly shells = new Map<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>()
+  /** The flat ink under things that stand on a surface. Made when the first one is. */
+  private contact: THREE.MeshBasicMaterial | null = null
   /** What the batch being built has added so far. */
   private batching: {parent: THREE.Object3D; meshes: THREE.Mesh[]} | null = null
 
@@ -172,6 +189,14 @@ export class Kit {
       const spot = new THREE.SpotLight(def.key.color, def.key.power, 14, 1.0, 0.55, 1.6)
       spot.shadow.camera.near = 0.3
       spot.shadow.camera.far = 14
+      if (def.key.step) {
+        const table = new THREE.Vector3(...def.key.pos).distanceTo(target.position)
+        spot.intensity /= table ** spot.decay
+        spot.decay = STEPPED
+        spot.distance = def.key.reach ?? table * 2.6
+        // Three ends a lamp's shadows where its reach ends; say so here for the sums below.
+        spot.shadow.camera.far = spot.distance
+      }
       this.keyLight = spot
     } else {
       const sun = new THREE.DirectionalLight(def.key.color, def.key.power)
@@ -193,8 +218,14 @@ export class Kit {
     // A bigger area needs a bigger map to keep its edges clean.
     const detail = !def.key.spot && area > 9 ? 4096 : 2048
     key.shadow.mapSize.set(detail, detail)
-    key.shadow.bias = -0.0006
-    key.shadow.normalBias = 0.03
+    // How far the shadow stands off its caster, in metres on the table. Any more than the map's own
+    // coarseness calls for, and the shadow of a stack of chips comes loose from the stack. The map
+    // measures depth from 0 to 1, evenly for a sun but not for a lamp.
+    const {near, far} = key.shadow.camera
+    const away = key.position.distanceTo(target.position)
+    const texel = (2 * (key instanceof THREE.SpotLight ? Math.tan(key.angle) * away : area)) / detail
+    key.shadow.normalBias = texel
+    key.shadow.bias = -0.003 * (key instanceof THREE.SpotLight ? (near * far) / (away * away * (far - near)) : 1 / (far - near))
     this.root.add(key)
 
     this.sky()
@@ -280,6 +311,24 @@ export class Kit {
     let shell = shells.get(line)
     if (!shell) shells.set(line, (shell = inkShell(geometry, line)))
     return new THREE.Mesh(shell, this.ink)
+  }
+
+  /**
+   * The ink line round the bottom of something that stands on a surface, where its own outline is hidden
+   * underneath: a thin dark plate on the surface, one line width bigger than what stands on it. A flat
+   * shape would look half as thick as the other lines, because the seat looks along the surface.
+   * `size` is a radius, or a width and a depth. `y` is the height of the surface. `line` is the weight, as
+   * for any outline. Inside a batch it costs no draw call of its own.
+   */
+  foot(size: number | [width: number, depth: number], x: number, y: number, z: number, o: Pick<Opt, 'line' | 'ry' | 'seg' | 'parent'> = {}): THREE.Mesh {
+    const line = this.def.outline[1] * (o.line ?? 1)
+    // At least high enough to clear what is printed on the felt, 2 mm up.
+    const h = Math.max(0.003, line * 0.7)
+    const plate = typeof size === 'number'
+      ? new THREE.CylinderGeometry(size + line, size + line, h, o.seg ?? 28)
+      : new THREE.BoxGeometry(size[0] + line * 2, h, size[1] + line * 2)
+    this.contact ??= this.glow(this.def.outline[0], 1)
+    return this.add(plate, this.contact, x, y + h / 2, z, {ry: o.ry, parent: o.parent, outline: false, cast: false, receive: false})
   }
 
   /**
@@ -376,9 +425,17 @@ export class Kit {
     return mesh
   }
 
-  /** A small lamp. It lights nearby surfaces but casts no shadows. */
-  point(color: Col, power: number, x: number, y: number, z: number, distance = 8): THREE.PointLight {
-    const light = new THREE.PointLight(color, power, distance, 1.8)
+  /**
+   * A small lamp. It lights nearby surfaces but casts no shadows, and its light fades with distance.
+   *
+   * With `step` it falls in flat zones with crisp edges, for a lamp the player can see: a bright pool, one
+   * dimmer ring from 55% of `distance`, and nothing past `distance`. The pool is `power` strong all over
+   * (3.1 alone makes white full) and the ring 0.4 of that, whatever the size. The light's `decay` is what
+   * marks it as stepped, so do not set it afterwards. Leave `step` off for a fill
+   * light near the dealer, or the ring's edge will cut across the figure.
+   */
+  point(color: Col, power: number, x: number, y: number, z: number, distance = 8, o: {step?: boolean} = {}): THREE.PointLight {
+    const light = new THREE.PointLight(color, power, distance, o.step ? STEPPED : 1.8)
     light.position.set(x, y, z)
     this.root.add(light)
     return light

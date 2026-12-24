@@ -136,8 +136,8 @@ export const drape = (front: Front, hems: Hem[], lift: number, thick = 0.016): T
   return build(positions, index)
 }
 
-/** A round-ended tube through some points, with its own thickness at each: arms, fingers, locks of hair. */
-export const tube = (points: Vec[], radii: number[], seg = 12, steps = 5): THREE.BufferGeometry => {
+/** A round-ended tube through some points, with its own thickness at each: arms, fingers, locks of hair. `open` cuts the far end off square, for a sleeve. */
+export const tube = (points: Vec[], radii: number[], seg = 12, steps = 5, open = false): THREE.BufferGeometry => {
   const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)), false, 'centripetal')
   const spans = points.length - 1
   const rings: {at: THREE.Vector3; along: THREE.Vector3; r: number}[] = []
@@ -150,7 +150,7 @@ export const tube = (points: Vec[], radii: number[], seg = 12, steps = 5): THREE
   }
   const cap = (end: (typeof rings)[number], way: number) =>
     [0.4, 0.8, 1.2, 1.5].map(a => ({at: end.at.clone().addScaledVector(end.along, way * Math.sin(a) * end.r), along: end.along, r: Math.cos(a) * end.r}))
-  const all = [...cap(rings[0], -1).reverse(), ...rings, ...cap(rings[rings.length - 1], 1)]
+  const all = [...cap(rings[0], -1).reverse(), ...rings, ...(open ? [] : cap(rings[rings.length - 1], 1))]
 
   const positions: number[] = []
   const index: number[] = []
@@ -170,6 +170,57 @@ export const tube = (points: Vec[], radii: number[], seg = 12, steps = 5): THREE
       const [a, b] = [i * seg + j, i * seg + ((j + 1) % seg)]
       index.push(a, b, a + seg, b, b + seg, a + seg)
     }
+  }
+  return build(positions, index)
+}
+
+/**
+ * A flat strip through some points, with half its width at each: a scarf's end, a wave of hair. `out` is the
+ * way its broad side faces, the same everywhere or worked out at each point. The far end is cut off square
+ * unless `round`.
+ */
+export const ribbon = (points: Vec[], widths: number[], out: Vec | ((at: THREE.Vector3) => THREE.Vector3), o: {thick?: number; steps?: number; round?: boolean} = {}): THREE.BufferGeometry => {
+  const {thick = 0.007, steps = 6, round = false} = o
+  const seg = 16
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)), false, 'centripetal')
+  const spans = points.length - 1
+  const facing = typeof out === 'function' ? out : () => new THREE.Vector3(...out)
+  const rings: {at: THREE.Vector3; along: THREE.Vector3; w: number; d: number}[] = []
+  for (let i = 0; i <= spans * steps; i++) {
+    const t = i / (spans * steps)
+    const from = Math.min(spans - 1, Math.floor(t * spans))
+    const mix = t * spans - from
+    const ease = mix * mix * (3 - 2 * mix)
+    rings.push({at: curve.getPoint(t), along: curve.getTangent(t), w: widths[from] + (widths[from + 1] - widths[from]) * ease, d: thick})
+  }
+  const cap = (end: (typeof rings)[number], way: number) =>
+    [0.4, 0.8, 1.2, 1.5].map(a => ({at: end.at.clone().addScaledVector(end.along, way * Math.sin(a) * end.w * 0.6), along: end.along, w: Math.cos(a) * end.w, d: Math.cos(a) * end.d}))
+  const all = [...cap(rings[0], -1).reverse(), ...rings, ...(round ? cap(rings[rings.length - 1], 1) : [])]
+  const positions: number[] = []
+  const index: number[] = []
+  // Nearly a flat box in section, with its long edges rounded off.
+  const soft = (v: number) => Math.sign(v) * Math.abs(v) ** 0.7
+  for (const {at, along, w, d} of all) {
+    const across = new THREE.Vector3().crossVectors(facing(at), along).normalize()
+    const up = new THREE.Vector3().crossVectors(along, across)
+    for (let j = 0; j < seg; j++) {
+      const a = (j / seg) * Math.PI * 2
+      const p = at.clone().addScaledVector(across, soft(Math.cos(a)) * w).addScaledVector(up, soft(Math.sin(a)) * d)
+      positions.push(p.x, p.y, p.z)
+    }
+  }
+  for (let i = 0; i < all.length - 1; i++) {
+    for (let j = 0; j < seg; j++) {
+      const [a, b] = [i * seg + j, i * seg + ((j + 1) % seg)]
+      index.push(a, b, a + seg, b, b + seg, a + seg)
+    }
+  }
+  if (!round) {
+    // The cut end has corners of its own, which keeps its edge sharp.
+    const last = (all.length - 1) * seg * 3
+    const start = positions.length / 3
+    positions.push(...positions.slice(last, last + seg * 3), ...all[all.length - 1].at.toArray())
+    for (let j = 0; j < seg; j++) index.push(start + seg, start + j, start + ((j + 1) % seg))
   }
   return build(positions, index)
 }

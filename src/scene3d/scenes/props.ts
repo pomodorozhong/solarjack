@@ -38,12 +38,13 @@ export const tree = (k: Kit, x: number, z: number, h: number, trunk: Col, leaves
   })
 }
 
-export const lantern = (k: Kit, x: number, y: number, z: number, c: Col, power = 5) => {
+/** `step` and `distance` are for the lamp inside, as for `k.point`. */
+export const lantern = (k: Kit, x: number, y: number, z: number, c: Col, power = 5, o: {step?: boolean; distance?: number} = {}) => {
   k.batch(() => {
     k.box(0.17, 0.035, 0.17, '#2a2420', x, y + 0.13, z)
     k.box(0.17, 0.035, 0.17, '#2a2420', x, y - 0.13, z)
     k.rbox(0.13, 0.23, 0.13, k.glow(c, 2.4), x, y, z, {outline: false, cast: false})
-    if (power > 0) k.point(c, power, x, y, z, 7)
+    if (power > 0) k.point(c, power, x, y, z, o.distance ?? 7, o)
   })
 }
 

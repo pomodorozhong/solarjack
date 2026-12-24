@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import type {Col, DealerDef, Expression, Kit, Vec} from './kit.ts'
 import {DEALER_Z, TOP} from './layout.ts'
-import {contrast, drape, frontOf, loft, sweep, tint, tube, type Hem, type Ring} from './shapes.ts'
+import {contrast, drape, frontOf, loft, ribbon, sweep, tint, tube, type Front, type Hem, type Ring} from './shapes.ts'
 
 const {PI} = Math
 
@@ -22,7 +22,8 @@ const LOOKS: Record<Expression, Look> = {
 
 /** Heights on the standing dealer, from the floor. */
 const HEAD_Y = 1.665
-const CHEST: Ring[] = [
+/** The body's rings, in `k.dealer.body`. `chestOf` gives its front for a scene to lay clothes on. */
+export const CHEST: Ring[] = [
   [0.4, 0.2, 0.135],
   [0.75, 0.188, 0.126],
   [0.95, 0.196, 0.13],
@@ -33,7 +34,8 @@ const CHEST: Ring[] = [
   [1.46, 0.074, 0.07],
 ]
 
-const SKULL: Ring[] = [
+/** The head's rings, in `k.dealer.head`, for human and masked dealers. `faceOf` gives its front. */
+export const SKULL: Ring[] = [
   [-0.182, 0.028, 0.03, 0.03],
   [-0.172, 0.062, 0.07, 0.02],
   [-0.12, 0.118, 0.126, 0.008],
@@ -43,6 +45,11 @@ const SKULL: Ring[] = [
   [0.15, 0.1, 0.108, -0.008],
   [0.176, 0.036, 0.04, -0.01],
 ]
+
+/** How far forward the chest is at a point. A robot's is squarer. */
+export const chestOf = (d: DealerDef): Front => frontOf(CHEST, d.head === 'robot' ? 3.4 : 2.5)
+/** How far forward the face is at a point. */
+export const faceOf = (): Front => frontOf(SKULL, 2.2)
 
 const EYE = {x: 0.061, y: 0.006}
 
@@ -91,7 +98,7 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
   const outfit = outfitOf(d)
   const robot = d.head === 'robot'
   const power = robot ? 3.4 : 2.5
-  const front = frontOf(CHEST, power)
+  const front = chestOf(d)
   const o = {parent: body}
   // Cloth lies on the body, so it needs no shadow of its own.
   const on = {...o, cast: false, line: 0.45}
@@ -99,8 +106,10 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
   const shirt = d.shirt ?? '#f2ece0'
   const metal = d.metal ?? '#d9b45a'
   const lapel = contrast(d.cloth, 0.32)
-  // Cloth stays a little clear of the body, or its outline would sink into it.
-  const lay = (hems: Hem[], c: Col, lift: number, line = 0.45) => k.add(drape(front, hems, lift, Math.max(0.003, lift - 0.005)), c, 0, 0, 0, {...on, line})
+  const tie = d.tie ?? d.accent
+  // Each layer is a thin sheet that hangs clear of the one below. A thick one would reach down into it and take its own outline along.
+  const lay = (hems: Hem[], c: Col, lift: number, line = 0.45, under = front) =>
+    k.add(drape(under, hems, lift, Math.max(0.003, Math.min(0.004, lift - 0.005))), c, 0, 0, 0, {...on, line})
   const both = (hems: Hem[], c: Col, lift: number, line = 0.45) => {
     lay(hems, c, lift, line)
     lay(hems.map(([y, left, right]) => [y, -right, -left]), c, lift, line)
@@ -116,17 +125,18 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
   if (outfit === 'vest') {
     // The waistcoat, the shirt in its opening, and the jacket's lapels over both.
     lay([[0.78, -0.125, 0.125], [1.0, -0.115, 0.115], [1.2, -0.12, 0.12], [1.36, -0.09, 0.09]], d.accent, 0.006)
-    lay([[1.1, -0.004, 0.004], [1.25, -0.045, 0.045], [1.4, -0.075, 0.075]], shirt, 0.012, 0.35)
-    both([[0.84, 0.116, 0.122], [1.0, 0.1, 0.135], [1.2, 0.082, 0.16], [1.26, 0.078, 0.165]], lapel, 0.017, 0.6)
-    both([[1.262, 0.077, 0.142], [1.34, 0.066, 0.13], [1.41, 0.05, 0.085]], lapel, 0.017, 0.6)
+    lay([[1.1, -0.004, 0.004], [1.25, -0.045, 0.045], [1.4, -0.075, 0.075]], shirt, 0.013, 0.45)
+    both([[0.84, 0.116, 0.122], [1.0, 0.1, 0.135], [1.2, 0.082, 0.16], [1.268, 0.078, 0.165]], lapel, 0.02, 0.6)
+    // The collar lies over the top of the lapel, which draws the notch.
+    both([[1.262, 0.077, 0.142], [1.34, 0.066, 0.13], [1.41, 0.05, 0.085]], lapel, 0.0305, 0.6)
     for (let i = 0; i < 3; i++) k.ball(0.0125, metal, 0, 1.055 - i * 0.075, front(0, 1.055 - i * 0.075) + 0.007, small).scale.z = 0.6
     // A folded square in the breast pocket.
     lay([[1.172, 0.176, 0.206], [1.2, 0.182, 0.194]], d.accent, 0.008, 0.35)
   } else if (outfit === 'coat') {
     // A uniform coat, buttoned across, with shoulder straps and a belt.
     lay([[0.74, -0.09, 0.13], [1.0, -0.09, 0.125], [1.22, -0.11, 0.14], [1.33, -0.1, 0.12]], d.cloth, 0.01)
-    both([[1.19, 0.07, 0.155], [1.27, 0.05, 0.165], [1.4, 0.035, 0.085]], lapel, 0.018)
-    lay([[1.24, -0.004, 0.004], [1.41, -0.055, 0.055]], shirt, 0.012, 0.35)
+    both([[1.19, 0.07, 0.155], [1.27, 0.05, 0.165], [1.4, 0.035, 0.085]], lapel, 0.0225, 0.55)
+    lay([[1.24, -0.004, 0.004], [1.41, -0.055, 0.055]], shirt, 0.0155, 0.45)
     for (const x of [-0.055, 0.085]) {
       for (let i = 0; i < 4; i++) k.ball(0.014, metal, x, 1.15 - i * 0.078, front(x, 1.15 - i * 0.078) + 0.014, small).scale.z = 0.6
     }
@@ -138,9 +148,15 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
     k.rbox(0.06, 0.055, 0.02, metal, 0.01, 0.928, 0.156, small)
   } else {
     // A robe: its long edges cross on the chest, left over right, with a pale collar inside and a sash below.
-    lay([[1.2, -0.004, 0.004], [1.42, -0.06, 0.06]], shirt, 0.006, 0.3)
-    lay([[1.19, -0.018, 0.034], [1.42, -0.102, -0.05]], d.accent, 0.012, 0.6)
-    lay([[0.98, -0.112, -0.06], [1.42, 0.05, 0.102]], d.accent, 0.02, 0.6)
+    if (d.hat !== 'hood') {
+      // The lower strip sinks to the body and ends out of sight beneath the upper one. A hood's cape covers both this and the shirt.
+      const beneath: Front = (x, y) => front(x, y) - 0.01 * Math.min(1, Math.max(0, (1.27 - y) / 0.05))
+      lay([[1.2, -0.004, 0.004], [1.42, -0.06, 0.06]], shirt, 0.008, 0.4)
+      lay([[1.205, -0.014, 0.008], [1.25, -0.04, 0.012], [1.42, -0.102, -0.05]], d.accent, 0.015, 0.6, beneath)
+    }
+    // The upper strip sinks to the body too, to pass under the sash.
+    const tucked: Front = (x, y) => front(x, y) - 0.026 * Math.max(0, (1.07 - y) / 0.07) ** 2
+    lay([[0.98, -0.112, -0.06], [1.08, -0.0752, -0.0232], [1.42, 0.05, 0.102]], d.accent, 0.024, 0.6, tucked)
     k.add(loft([[0.84, 0.198, 0.137], [0.92, 0.206, 0.144], [1.0, 0.208, 0.143]], {power}), contrast(d.accent, 0.4), 0, 0, 0, on)
     k.add(loft([[0.905, 0.21, 0.148], [0.93, 0.21, 0.148]], {power}), d.accent, 0, 0, 0, small)
   }
@@ -158,20 +174,32 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
   const high = front(0, 1.4)
   if (outfit !== 'robe') {
     k.add(loft([[1.395, 0.1, 0.09], [1.455, 0.082, 0.082]], {power: 2, open: true}), outfit === 'coat' ? d.accent : shirt, 0, 0, 0.004, {...on, line: 0.4})
-    if (outfit === 'vest') both([[1.332, 0.047, 0.051], [1.4, 0.012, 0.072]], shirt, 0.022, 0.35)
+    if (outfit === 'vest') both([[1.332, 0.047, 0.051], [1.4, 0.012, 0.072]], shirt, 0.021, 0.35)
   }
   if (neck === 'bow') {
     const y = 1.397
     for (const side of [-1, 1]) {
-      k.add(tube([[side * 0.006, y, high + 0.026], [side * 0.03, y, high + 0.028], [side * 0.058, y, high + 0.018]], [0.011, 0.021, 0.029], 10), d.accent, 0, 0, 0, {...on, line: 0.4})
+      k.add(tube([[side * 0.006, y, high + 0.026], [side * 0.03, y, high + 0.028], [side * 0.058, y, high + 0.018]], [0.011, 0.021, 0.029], 10), tie, 0, 0, 0, {...on, line: 0.4})
     }
-    k.rbox(0.024, 0.032, 0.026, contrast(d.accent, 0.35), 0, y, high + 0.03, small)
+    k.rbox(0.024, 0.032, 0.026, contrast(tie, 0.35), 0, y, high + 0.03, small)
   } else if (neck === 'tie') {
-    lay([[1.02, -0.006, 0.006], [1.06, -0.032, 0.032], [1.36, -0.016, 0.016]], d.accent, 0.028, 0.4)
-    k.add(loft([[1.355, 0.014, 0.012], [1.395, 0.023, 0.016]], {power: 3, seg: 14}), contrast(d.accent, 0.25), 0, 0, high + 0.022, small)
+    lay([[1.02, -0.006, 0.006], [1.06, -0.032, 0.032], [1.36, -0.016, 0.016]], tie, 0.022, 0.5)
+    k.add(loft([[1.355, 0.014, 0.012], [1.395, 0.023, 0.016]], {power: 3, seg: 14}), contrast(tie, 0.25), 0, 0, high + 0.022, small)
   } else if (neck === 'scarf') {
-    k.add(new THREE.TorusGeometry(0.086, 0.034, 10, 26), d.accent, 0, 1.43, 0.012, {...o, rx: PI / 2 + 0.18, line: 0.6})
-    k.add(tube([[0.05, 1.41, high + 0.02], [0.08, 1.3, front(0.08, 1.3) + 0.03], [0.085, 1.16, front(0.085, 1.16) + 0.03]], [0.026, 0.034, 0.04], 10), d.accent, 0, 0, 0, {...on, line: 0.5}).scale.z = 0.98
+    k.add(new THREE.TorusGeometry(0.086, 0.034, 10, 26), tie, 0, 1.43, 0.012, {...o, rx: PI / 2 + 0.18, line: 0.6})
+    // The hanging end: a flat strip with a fold down it and a fringe.
+    const hang = (across: number, y: number, clear: number): Vec => {
+      const x = 0.056 + (1.41 - y) * 0.13
+      return [x + across, y, front(x, y) + clear + 0.009]
+    }
+    const [end, out]: [number, Vec] = [1.19, [0.28, 0.1, 1]]
+    k.add(ribbon([[0.05, 1.415, high + 0.026], hang(0, 1.33, 0.05), hang(0, 1.25, 0.05), hang(0, end, 0.05)], [0.026, 0.032, 0.039, 0.046], out, {thick: 0.009}), tie, 0, 0, 0, {...on, line: 0.55})
+    const fold = contrast(tie, 0.42)
+    k.add(ribbon([hang(0.004, 1.375, 0.057), hang(0.01, 1.29, 0.0595), hang(0.012, end + 0.03, 0.0585)], [0.0015, 0.003, 0.0012], out, {thick: 0.002, round: true}), fold, 0, 0, 0, {...on, outline: false})
+    for (let i = 0; i < 6; i++) {
+      const x = (i - 2.5) * 0.0155
+      k.add(tube([hang(x, end + 0.004, 0.05 - x * 0.28), hang(x * 1.12, end - 0.034, 0.048 - x * 0.28)], [0.0062, 0.0048], 6, 2), i % 2 ? tie : fold, 0, 0, 0, {...on, line: 0.3})
+    }
   }
 
   if (d.head === 'diver') {
@@ -184,8 +212,21 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
     }
   }
   if (d.hat === 'hood') {
-    // The hood's shoulder cape.
-    k.add(loft([[1.26, 0.268, 0.17], [1.33, 0.25, 0.165], [1.42, 0.165, 0.14], [1.5, 0.13, 0.125, -0.01]], {power: 2.3}), d.cloth, 0, 0, 0, {...o, line: 0.8})
+    // The hood's shoulder cape. It hangs clear over both sleeves, lower at the sides than in front, with a border along the hem.
+    const cape = (rings: Ring[]) => {
+      const geometry = loft(rings, {power: 2.5, seg: 40})
+      const {position} = geometry.attributes
+      for (let i = 0; i < position.count; i++) {
+        const y = position.getY(i)
+        position.setY(i, y - 0.055 * Math.min(1, Math.abs(position.getX(i)) / 0.37) ** 2 * Math.min(1, Math.max(0, (1.42 - y) / 0.16)))
+      }
+      geometry.computeVertexNormals()
+      return geometry
+    }
+    k.add(cape([[1.25, 0.422, 0.176], [1.3, 0.388, 0.173], [1.35, 0.334, 0.163], [1.4, 0.225, 0.146], [1.45, 0.15, 0.13], [1.5, 0.13, 0.125, -0.01]]), d.cloth, 0, 0, 0, {...o, line: 0.8})
+    k.add(cape([[1.246, 0.428, 0.181], [1.264, 0.421, 0.18]]), d.hem ?? contrast(d.cloth, 0.28), 0, 0, 0, {...on, line: 0.5})
+    // Looking down at an overhang, its outline is lost behind what it hangs over. Draw the line under the hem as a band.
+    k.add(cape([[1.247 - k.def.outline[1] * 0.8, 0.427, 0.18], [1.2465, 0.4275, 0.1805]]), k.glow(k.ink.color.getStyle(), 1), 0, 0, 0, {...o, outline: false, cast: false})
     k.ball(0.02, metal, 0, 1.385, 0.162, small)
   }
 }
@@ -193,6 +234,14 @@ const buildBody = (k: Kit, d: DealerDef, body: THREE.Group) => {
 // --- Arms and hands ------------------------------------------------------------
 
 const HAND: Vec = [0.435, TOP + 0.03, 0.8]
+
+/** The line down the middle of a sleeve from shoulder to cuff, and how thick it is, in `k.dealer.arms`. Turn x round for the other arm. */
+export const sleeveOf = (d: DealerDef): {path: Vec[]; radii: number[]} => {
+  const path: Vec[] = [[0.15, 1.325, -0.01], [0.24, 1.29, 0], [0.335, 1.14, 0.07], [0.43, 1.0, 0.25]]
+  return outfitOf(d) === 'robe'
+    ? {path: [...path, [0.445, 0.945, 0.48], [0.442, 0.917, 0.66]], radii: [0.066, 0.082, 0.072, 0.066, 0.069, 0.075]}
+    : {path: [...path, [0.445, 0.92, 0.5], [0.44, 0.88, 0.68]], radii: [0.066, 0.082, 0.072, 0.066, 0.056, 0.05]}
+}
 
 const buildArms = (k: Kit, d: DealerDef, arms: THREE.Group) => {
   const robot = d.head === 'robot'
@@ -253,22 +302,29 @@ const buildArms = (k: Kit, d: DealerDef, arms: THREE.Group) => {
         continue
       }
       const wide = outfit === 'robe'
-      const wrist = wide ? 0.075 : 0.05
-      const path: Vec[] = [[0.15, 1.325, -0.01], [0.24, 1.29, 0], [0.335, 1.14, 0.07], [0.43, 1.0, 0.25], [0.445, wide ? 0.94 : 0.92, 0.5], [0.44, wide ? 0.905 : 0.88, 0.68]]
-      k.add(tube(at(path), [0.066, 0.082, 0.072, 0.066, wide ? 0.07 : 0.056, wrist], 16, 6), d.cloth, 0, 0, 0, o)
+      const {path, radii} = sleeveOf(d)
+      k.add(tube(at(path), radii, 16, 6, wide), d.cloth, 0, 0, 0, o)
       const down = new THREE.Vector3(0, -0.12, 1).normalize()
       const band = (z: number, y: number, r: number, h: number, c: Col, line = 0.45) => {
         const ring = k.cyl(r, r, h, c, side * 0.44, y, z, {...o, cast: false, seg: 22, line})
         ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), down)
       }
-      if (wide) band(0.72, 0.9, 0.079, 0.045, d.accent)
-      else {
+      if (wide) {
+        // An open cuff that flares and tips towards the table, dark inside, with the forearm coming out of the middle.
+        const cuff = (points: [number, number][], c: Col, opt: object) => {
+          const ring = k.add(new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), 28), c, side * 0.442, 0.914, 0.648, {...o, cast: false, ...opt})
+          ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -0.2, 1).normalize())
+        }
+        cuff([[0.073, 0], [0.079, 0.002], [0.087, 0.062], [0.086, 0.066], [0.08, 0.066], [0.0785, 0.062]], d.accent, {line: 0.5})
+        cuff([[0.079, 0.063], [0.068, 0.012], [0, 0.012]], contrast(d.accent, 0.68), {outline: false})
+        k.add(tube(at([[0.442, 0.912, 0.66], [0.44, 0.887, 0.735], [0.436, 0.84, 0.788]]), [0.036, 0.0355, 0.031], 14), skin, 0, 0, 0, {...o, line: 0.45})
+      } else {
         // The turned-back end of the sleeve, a shirt cuff showing past it, and a link.
         band(0.69, 0.879, 0.054, 0.05, outfit === 'coat' ? d.accent : contrast(d.cloth, 0.32))
         band(0.725, 0.872, 0.046, 0.04, d.shirt ?? '#f2ece0')
         k.ball(0.009, d.metal ?? '#d9b45a', side * 0.44, 0.93, 0.692, {...o, cast: false, line: 0.3})
+        k.add(tube(at([[0.44, 0.862, 0.72], [0.436, 0.838, 0.785]]), [0.032, 0.03], 12), skin, 0, 0, 0, {...o, line: 0.45})
       }
-      k.add(tube(at([[0.44, 0.862, 0.72], [0.436, 0.838, 0.785]]), [0.032, 0.03], 12), skin, 0, 0, 0, {...o, line: 0.45})
     }
     hand(-1, null)
     hand(1, tap)
@@ -288,7 +344,7 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
   const flat = {...o, outline: false, cast: false}
   const small = {...o, cast: false, line: 0.35}
   const look = LOOKS[d.expression ?? 'warm']
-  const face = frontOf(SKULL, 2.2)
+  const face = faceOf()
   const eyes = new THREE.Group()
   eyes.position.y = EYE.y
   head.add(eyes)
@@ -338,9 +394,9 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       k.add(tube([[0, 0.004, face(0, 0) - 0.006], [0, -0.028, face(0, -0.03) + 0.009], [0, -0.041, face(0, -0.04) + 0.011]], [0.009, 0.013, 0.0165], 10), d.skin, 0, 0, 0, {...small, line: 0.3})
       if (look.open) {
         const w = look.wide
-        k.add(drape(face, [[-0.127, -0.012, 0.012], [-0.119, -w * 0.62, w * 0.62], [-0.103, -w * 0.92, w * 0.92], [-0.088, -w, w]], 0.002, 0.008), '#6e2420', 0, 0, 0, {...flat})
+        k.add(drape(face, [[-0.127, -0.012, 0.012], [-0.119, -w * 0.62, w * 0.62], [-0.103, -w * 0.92, w * 0.92], [-0.088, -w, w]], 0.002, 0.008), d.mouth ?? '#6e2420', 0, 0, 0, {...flat})
         k.add(drape(face, [[-0.102, -w * 0.84, w * 0.84], [-0.09, -w * 0.92, w * 0.92]], 0.004, 0.006), '#fbf7ee', 0, 0, 0, flat)
-      } else mouth(-0.1, '#6e2a24')
+      } else mouth(-0.1, d.mouth ?? '#6e2a24')
       buildHair(k, d, head)
       break
     }
@@ -351,13 +407,13 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       const glow = k.glow(d.eye, 2.2)
       k.rbox(0.3, 0.24, 0.27, shell, 0, 0.02, 0, o)
       k.rbox(0.2, 0.07, 0.22, shell, 0, -0.125, 0.008, {...o, line: 0.7})
-      k.rbox(0.255, 0.135, 0.03, dark, 0, 0.03, 0.127, {...o, cast: false, line: 0.5})
-      k.rbox(0.23, 0.11, 0.03, screen, 0, 0.03, 0.134, {...flat})
+      k.rbox(0.255, 0.135, 0.012, dark, 0, 0.03, 0.1425, {...o, cast: false, line: 0.5})
+      k.rbox(0.23, 0.11, 0.03, screen, 0, 0.03, 0.136, {...flat})
       eyes.position.set(0, 0.034, 0)
       for (const side of [-1, 1]) {
         // The shape of the lit eyes carries the expression.
         const lid = {...inEyes, rz: side * (0.12 - look.tilt) * 0.8}
-        k.rbox(0.042, 0.05 * (1 - look.lid * 0.9), 0.012, glow, side * 0.056, 0, 0.147, lid)
+        k.rbox(0.042, 0.05 * (1 - look.lid * 0.9), 0.012, glow, side * 0.056, 0, 0.149, lid)
         k.cyl(0.042, 0.042, 0.03, dark, side * 0.16, 0.02, 0, {...o, rz: PI / 2, seg: 20, line: 0.6})
         k.cyl(0.024, 0.024, 0.042, shell, side * 0.162, 0.02, 0, {...small, rz: PI / 2, seg: 16})
         for (const y of [-0.075, 0.112]) k.ball(0.008, dark, side * 0.128, y, 0.13, {...flat})
@@ -391,16 +447,21 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
       }
       k.add(tube([[0, 0.03, face(0, 0.03) + 0.018], [0, -0.03, face(0, -0.03) + 0.032], [0, -0.046, face(0, -0.046) + 0.03]], [0.008, 0.013, 0.016], 10), d.skin, 0, 0, 0, {...small, line: 0.3})
       spot(d.accent, 0, -0.103, face(0, -0.1) + 0.021, 0.026, 0.0125, 0.007)
-      mouth(-0.101, paint, 0.027)
+      mouth(-0.101, d.mouth ?? paint, 0.027)
       k.add(drape(face, [[0.082, -0.002, 0.002], [0.104, -0.012, 0.012], [0.126, -0.002, 0.002]], 0.027, 0.008), d.accent, 0, 0, 0, flat)
       break
     }
     case 'lantern': {
       const frame = d.shell ?? '#2a2622'
-      // Lit glass, a brighter flame low inside it, and a dark face against the light.
-      k.cyl(0.112, 0.112, 0.25, k.glow(d.eye, 0.75), 0, 0, 0, {...flat, seg: 6, ry: PI / 6})
-      const flame = k.glow(d.eye, 1.5)
-      k.add(loft([[-0.118, 0.022, 0.01], [-0.1, 0.034, 0.012], [-0.075, 0.025, 0.012], [-0.042, 0.003, 0.004]], {power: 2, seg: 16}), flame, 0, 0, 0.1, flat)
+      // Lit glass, a flame low inside it, and a dark face against the light. The front pane is wide enough for the whole face.
+      const corners: [number, number][] = [[0.118, 0], [0.084, 0.099], [-0.084, 0.099], [-0.118, 0], [-0.084, -0.099], [0.084, -0.099]]
+      const pane = new THREE.Shape(corners.map(([x, z]) => new THREE.Vector2(x * 0.96, z * 0.96)))
+      k.add(new THREE.ExtrudeGeometry(pane, {depth: 0.25, bevelEnabled: false}).rotateX(PI / 2), k.glow(d.eye, 0.75), 0, 0.125, 0, flat)
+      // Orange outside and pale in the middle, or it would be lost on the glass.
+      const orange = `#${new THREE.Color(d.eye).lerp(new THREE.Color('#ff4a08'), 0.8).getHexString()}`
+      const flame = (rings: Ring[]) => loft(rings.map(([y, w, deep]): Ring => [(y + 0.12) * (d.flame ?? 1) - 0.12, w, deep]), {power: 2, seg: 16})
+      k.add(flame([[-0.12, 0.022, 0.008], [-0.105, 0.036, 0.009], [-0.09, 0.026, 0.009], [-0.082, 0.01, 0.006], [-0.074, 0.002, 0.002]]), k.glow(orange, 1.05), 0, 0, 0.098, flat)
+      k.add(flame([[-0.118, 0.01, 0.004], [-0.105, 0.019, 0.005], [-0.098, 0.011, 0.005], [-0.088, 0.002, 0.002]]), k.glow('#ffe9a8', 1.25), 0, 0, 0.106, flat)
       const dark = k.glow('#24130a', 1)
       eyes.position.y = 0.03
       for (const side of [-1, 1]) {
@@ -409,11 +470,8 @@ const buildHead = (k: Kit, d: DealerDef, head: THREE.Group) => {
         k.add(tube([[side * 0.016, 0.068 + look.lift + look.tilt * 0.02, 0.1], [side * 0.052, 0.068 + look.lift - look.tilt * 0.02, 0.1]], [0.005, 0.0035], 8), dark, 0, 0, 0, flat)
       }
       k.add(tube([-1, 0, 1].map(t => [t * 0.022, -0.012 + (t * t - 0.5) * 0.014 * look.smile, 0.101]), [0.003, 0.0045, 0.003], 8), dark, 0, 0, 0, flat)
-      // Six bars, set so that a whole pane faces the player.
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * PI * 2
-        k.rbox(0.018, 0.27, 0.018, frame, Math.cos(a) * 0.118, 0, Math.sin(a) * 0.118, {...o, line: 0.6, ry: -a})
-      }
+      // A bar at each corner of the glass, so that both eyes sit clear between the front two.
+      for (const [x, z] of corners) k.rbox(0.016, 0.27, 0.016, frame, x, 0, z, {...o, line: 0.6, ry: -Math.atan2(z, x)})
       const lid: Ring[] = [[0.125, 0.15, 0.15], [0.145, 0.15, 0.15], [0.175, 0.095, 0.095], [0.215, 0.05, 0.05], [0.225, 0.045, 0.045]]
       if (d.hat === 'none') {
         k.add(loft(lid, {power: 2, seg: 24, steps: 3}), frame, 0, 0, 0, o)
@@ -471,7 +529,7 @@ const softFace = (geometry: THREE.BufferGeometry) => {
 
 const buildHair = (k: Kit, d: DealerDef, head: THREE.Group) => {
   const o = {parent: head, line: 0.7}
-  const face = frontOf(SKULL, 2.2)
+  const face = faceOf()
   const lock = (points: Vec[], radii: number[]) => k.add(tube(points, radii, 10, 4), d.hair, 0, 0, 0, {...o, line: 0.45, cast: false})
   const style = d.hairStyle ?? 'short'
   const covered = d.hat !== 'none' && d.hat !== 'halo' && d.hat !== 'leaf'
@@ -479,7 +537,24 @@ const buildHair = (k: Kit, d: DealerDef, head: THREE.Group) => {
   k.add(loft([[0.078, 0.163, 0.167], [0.105, 0.158, 0.165], [0.15, 0.121, 0.13], [0.178, 0.066, 0.072], [0.194, 0.018, 0.02]], {power: 2.2}).rotateX(-0.16), d.hair, 0, 0.004, -0.004, o)
   k.add(loft([[-0.12, 0.1, 0.08, -0.05], [-0.07, 0.146, 0.118, -0.05], [0.01, 0.17, 0.134, -0.043], [0.1, 0.162, 0.14, -0.03], [0.13, 0.13, 0.12, -0.02]], {power: 2.2}), d.hair, 0, 0, 0, o)
   for (const side of [-1, 1]) lock([[side * 0.15, 0.09, 0.03], [side * 0.158, 0.045, 0.034], [side * 0.157, -0.004, 0.036]], [0.022, 0.018, 0.007])
-  if (!covered) {
+  const swept = d.hat === 'hood' || (style === 'bun' && d.hat === 'none')
+  if (d.fringe === false) {
+    // The scene covers the forehead itself.
+  } else if (swept) {
+    // Combed back from a parting off centre in two flat waves each side, the lower one over the edge of the cap.
+    const out = (at: THREE.Vector3) => at.clone().normalize()
+    const on = (turn: number, up: number): Vec => {
+      const r = 0.175 + 0.021 * Math.sin(up)
+      return [Math.sin(turn) * Math.cos(up) * r, Math.sin(up) * r, Math.cos(turn) * Math.cos(up) * r]
+    }
+    const part = 0.16
+    for (const side of [-1, 1]) {
+      const wave = (points: [number, number][], widths: number[]) =>
+        k.add(ribbon(points.map(([turn, up]) => on(part + side * turn, up)), widths, out, {thick: 0.009, round: true}), d.hair, 0, 0, 0, {...o, line: 0.6, cast: false})
+      wave([[0.1, 1.02], [0.5, 0.95], [1.0, 0.72], [1.5, 0.5]], [0.016, 0.028, 0.032, 0.02])
+      wave([[0.07, 0.78], [0.42, 0.7], [0.85, 0.5], [1.25, 0.26], [1.6, 0.12]], [0.013, 0.025, 0.029, 0.027, 0.014])
+    }
+  } else if (!covered) {
     // A swept fringe, parted off centre.
     for (const [from, to, drop] of [[0.045, -0.02, 0.092], [0.035, -0.06, 0.082], [0.02, -0.102, 0.07], [0.06, 0.07, 0.09], [0.075, 0.112, 0.068]]) {
       const mid = (from + to) / 2
@@ -550,7 +625,7 @@ const buildHat = (k: Kit, d: DealerDef, head: THREE.Group) => {
         const a = PI * (-0.32 + (i / 28) * 1.64)
         return [Math.cos(a) * 0.178 * s, 0.006 + Math.sin(a) * 0.206 * s, 0.08 + Math.max(0, Math.sin(a)) * 0.03]
       })
-      k.add(tube(lip, lip.map(() => 0.016), 10, 2), contrast(d.cloth, 0.28), 0, 0, 0, {...o, line: 0.6})
+      k.add(tube(lip, lip.map(() => 0.016), 10, 2), d.hem ?? contrast(d.cloth, 0.28), 0, 0, 0, {...o, line: 0.6})
       break
     }
     case 'leaf':

@@ -105,6 +105,7 @@ const CHIP_H = 0.013
 const chipStack = (k: Kit, colors: Col[], mark: Col, x: number, y: number, z: number, count: number, turn: number) => {
   const o = {parent: k.table, outline: false}
   const height = count * CHIP_H
+  k.foot(CHIP_R, x, y, z, {parent: k.table, line: 0.5, seg: 24})
   // The core also throws the shadow for the whole stack.
   const core = k.cyl(CHIP_R - 0.003, CHIP_R - 0.003, height - 0.002, k.ink.color.getStyle(), x, y + height / 2, z, {...o, seg: 20})
   core.add(k.outline(new THREE.CylinderGeometry(CHIP_R, CHIP_R, height, 24), 0.5))
@@ -140,6 +141,7 @@ const shoe = (k: Kit, c: Col, x: number, z: number, turn: number) => {
   const [wall, inside] = [0.016, 0.228]
   const side: Step[] = [[-0.19, 0], [0.19, 0], [0.19, 0.05], [0.13, 0.085], [-0.13, 0.205], [-0.19, 0.205]]
   for (const s of [-1, 1]) k.add(board(side, wall), c, s * (inside + wall) * 0.5, 0, 0, o)
+  k.foot([inside + wall * 2, 0.38], 0, 0, 0, o)
   k.rbox(inside, 0.2, 0.02, c, 0, 0.1, -0.18, o)
   k.rbox(inside, 0.045, 0.024, contrast(c, 0.35), 0, 0.034, 0.178, {...o, cast: false})
   k.box(inside, 0.012, 0.36, c, 0, 0.012, 0, {...o, outline: false})
@@ -170,7 +172,8 @@ export const buildTable = (k: Kit, t: TableDef) => {
     const dark = RAIL + k.def.outline[1] * 0.95
     // The top: felt, an inlaid line, and the padded rail with one clean dark line where it meets the felt.
     k.add(sheet(edge, -RAIL + 0.03, TOP), t.felt, 0, 0, 0, plain)
-    k.add(sweep(edge, [[-dark - 0.008, TOP + 0.0015], [-dark - 0.016, TOP + 0.0015]]), t.line, 0, 0, 0, plain)
+    // The line lies far enough in for the rail not to hide it from the seat on the near side.
+    k.add(sweep(edge, [[-dark - 0.025, TOP + 0.0025], [-dark - 0.035, TOP + 0.0025]]), t.line, 0, 0, 0, plain)
     k.add(sweep(edge, [[-RAIL + 0.02, TOP + 0.0025], [-dark, TOP + 0.0025]]), ink, 0, 0, 0, plain)
     const rail: Step[] = Array.from({length: 18}, (_, i) => {
       const a = (i / 18) * PI * 2 - PI / 2
@@ -234,6 +237,7 @@ export const buildTable = (k: Kit, t: TableDef) => {
     // The sloping rest that shows the dealer's cards to the player.
     const {half, low, high, near, far} = REST
     k.add(board([[far, 0], [near, 0], [near, low], [far, high]], half * 2), t.rim, 0, TOP, REST.z, {...o, line: 0.5})
+    k.foot([half * 2, near - far + 0.016], 0, TOP, REST.z + (near + far + 0.016) / 2, {...o, line: 0.5})
     k.rbox(half * 2, 0.02, 0.014, trim, 0, TOP + 0.011, REST.z + near + 0.009, {...quiet, line: 0.5})
 
     // The dealer's chips in their tray.
@@ -241,6 +245,7 @@ export const buildTable = (k: Kit, t: TableDef) => {
     const mark = t.chipMark ?? '#f4ecd8'
     const tray = t.tray ?? t.leg
     const [trayX, trayZ] = [-0.735, -0.6]
+    k.foot([0.56, 0.164], trayX, TOP, trayZ, {...o, line: 0.7})
     k.rbox(0.56, 0.022, 0.14, tray, trayX, TOP + 0.011, trayZ, {...o, line: 0.7})
     for (const z of [-0.075, 0.075]) k.rbox(0.56, 0.045, 0.014, tray, trayX, TOP + 0.023, trayZ + z, {...o, line: 0.7})
     for (let stack = 0; stack < 5; stack++) {
@@ -259,6 +264,7 @@ export const buildTable = (k: Kit, t: TableDef) => {
     discard.rotation.y = 0.3
     table.add(discard)
     const d = {parent: discard, line: 0.6}
+    k.foot([0.254, 0.172], 0, 0, -0.001, d)
     k.rbox(0.25, 0.014, 0.17, box, 0, 0.009, 0, d)
     for (const x of [-0.12, 0.12]) k.rbox(0.014, 0.06, 0.17, box, x, 0.035, 0, d)
     k.rbox(0.25, 0.06, 0.014, box, 0, 0.035, -0.08, d)

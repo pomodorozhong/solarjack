@@ -18,7 +18,7 @@ const blank = new Proxy(
 }
 
 const {Kit} = await import('../src/scene3d/kit.ts')
-const {celShade, inkShade, speckShade} = await import('../src/scene3d/shading.ts')
+const {celShade, inkShade, speckShade, STEPPED} = await import('../src/scene3d/shading.ts')
 const {SCENES} = await import('../src/scene3d/scenes.ts')
 const {buildDealer, buildTable, CardLayer} = await import('../src/scene3d/set.ts')
 const {CARD_D, CARD_W, CHIP_SPOTS, fan, HOLD, NEAR, RAIL, REST, TOP} = await import('../src/scene3d/layout.ts')
@@ -154,6 +154,9 @@ test('every choice a scene can make for its dealer and table builds', () => {
     ...(['bow', 'tie', 'scarf', 'none'] as const).map(neck => ({neck})),
     ...(['short', 'bob', 'curly', 'bun'] as const).map(hairStyle => ({hairStyle, hat: 'none' as const})),
     ...(['beard', 'moustache'] as const).map(facialHair => ({facialHair})),
+    {fringe: false, mouth: '#8a5a4a', tie: '#203050', neck: 'tie' as const},
+    {head: 'lantern' as const, flame: 1.9},
+    {hat: 'hood' as const, hem: '#d9a83c', outfit: 'robe' as const},
     ...(['none', 'top', 'visor', 'straw', 'hood', 'leaf', 'cap', 'halo'] as const).flatMap(hat =>
       (['human', 'robot', 'mask', 'lantern', 'diver'] as const).map(head => ({hat, head})),
     ),
@@ -177,6 +180,29 @@ test('every choice a scene can make for its dealer and table builds', () => {
   let painted = false
   buildTable(kit, {...base.table, studs: '#ffcc66', words: ['ONE', 'TWO'], chips: ['#fff', '#000'], paint: () => (painted = true)})
   assert.ok(painted && kit.table!.position.y === 0 && TOP > 0)
+  kit.dispose()
+})
+
+test("a robe's forearm comes out of the middle of an open cuff", () => {
+  const kit = new Kit(SCENES[0], 1)
+  buildDealer(kit, {...SCENES[0].dealer, outfit: 'robe', gloves: '#00ff00', cloth: '#ff0000'})
+  const {arms} = kit.dealer!
+  const near = (color: string) => {
+    let most = -Infinity
+    const piece = arms.children.filter(child => (child as THREE.Mesh).material === kit.mat(color)) as THREE.Mesh[]
+    assert.ok(piece.length > 0)
+    for (const {geometry} of piece) {
+      const {position} = geometry.attributes
+      for (let i = 0; i < position.count; i++) most = Math.max(most, position.getZ(i))
+    }
+    return most
+  }
+  // The sleeve is cut off behind the opening, which is at about z 0.71, and nothing of it shows there.
+  assert.ok(near('#ff0000') < 0.68, 'the end of the sleeve shows inside the cuff')
+  const ray = new THREE.Raycaster(new THREE.Vector3(0.441, 0.9, 3), new THREE.Vector3(0, 0, -1))
+  arms.updateMatrixWorld(true)
+  const hit = ray.intersectObjects(arms.children.filter(child => (child as THREE.Mesh).material !== kit.ink))[0]
+  assert.equal((hit.object as THREE.Mesh).material, kit.mat('#00ff00'), 'the middle of the cuff is not the forearm')
   kit.dispose()
 })
 
@@ -271,4 +297,71 @@ test("our changes to three's shaders still fit this version of three", () => {
   celShade(shader(THREE.ShaderLib.toon))
   inkShade(0.01)(shader(THREE.ShaderLib.basic))
   speckShade(shader(THREE.ShaderLib.points))
+})
+
+const celSource = () => {
+  const shader = {uniforms: {}, vertexShader: THREE.ShaderLib.toon.vertexShader, fragmentShader: THREE.ShaderLib.toon.fragmentShader}
+  celShade(shader)
+  return shader.fragmentShader
+}
+
+test('the line that scenes hang their own light on is still in the cel shader', () => {
+  // The Undersea Dome adds its ripples by replacing exactly this text.
+  assert.equal(celSource().split('lit /= max( 1.0,').length, 2)
+})
+
+test('any number of lights can cast shadows', () => {
+  // Three writes out the body of a light loop once for each light, all in one scope, so a name
+  // declared there outside braces would be declared twice and the shader would not compile.
+  const loops = [...celSource().matchAll(/#pragma unroll_loop_start\s+for[^{]*\{([\s\S]+?)\}\s+#pragma unroll_loop_end/g)]
+  const lit = loops.filter(([, body]) => body.includes('toonShadow'))
+  assert.equal(lit.length, 2, 'spots and suns both set the shadow')
+  for (const [, body] of lit) {
+    let open = body
+    while (/\{[^{}]*\}/.test(open)) open = open.replace(/\{[^{}]*\}/g, '')
+    assert.ok(!/[{}]/.test(open), 'the braces do not match')
+    assert.doesNotMatch(open, /\b(float|vec[234]|bool|int)\s+\w+\s*=/)
+  }
+})
+
+test('a lamp is stepped only where a scene asks for it', () => {
+  const lamp = {...SCENES[0], key: {color: '#ffffff', power: 8, pos: [0, 2.8, -0.5] as [number, number, number], spot: true}}
+  const kit = new Kit(lamp, 1)
+  const smooth = kit.keyLight as THREE.SpotLight
+  assert.ok(kit.point('#ffffff', 1, 0, 1, 0).decay > 0 && smooth.decay > 0)
+  const pool = kit.point('#ffffff', 2, 0, 1, 0, 1.5, {step: true})
+  assert.deepEqual([pool.decay, pool.intensity, pool.distance], [STEPPED, 2, 1.5])
+  const stepped = new Kit({...lamp, key: {...lamp.key, step: true, reach: 6}}, 1)
+  const key = stepped.keyLight as THREE.SpotLight
+  assert.deepEqual([key.decay, key.distance], [STEPPED, 6])
+  // The table, two metres below, stays as bright as the fading lamp makes it.
+  assert.ok(Math.abs(key.intensity - 8 / 2 ** smooth.decay) < 1e-6)
+  kit.dispose()
+  stepped.dispose()
+})
+
+test('shadows start close enough to join what casts them', () => {
+  for (const def of SCENES) {
+    const kit = new Kit(def, 1)
+    // A stack of chips is a few centimetres high; an offset near that size leaves a lit gap beside it.
+    const {normalBias} = kit.keyLight.shadow
+    assert.ok(normalBias > 0 && normalBias < 0.02, `${def.name}: shadows start ${normalBias} m off`)
+    kit.dispose()
+  }
+})
+
+test('a foot closes the ink line under a thing at no extra draw', () => {
+  const {kit, added} = emptyKit()
+  const line = kit.def.outline[1]
+  const size = (mesh: THREE.Mesh) => new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
+  const box = size(kit.foot([0.4, 0.2], 1, 0.8, 0))
+  assert.ok(Math.abs(box.x - 0.4 - line * 2) < 1e-6 && Math.abs(box.z - 0.2 - line * 2) < 1e-6)
+  assert.ok(Math.abs(size(kit.foot(0.1, 0, 0.8, 0, {line: 0.5})).x - 0.2 - line) < 1e-3)
+  const before = added().length
+  kit.batch(() => {
+    for (let i = 0; i < 5; i++) kit.foot(0.1, i, 0.8, 0)
+    kit.foot([0.4, 0.2], 0, 0.8, 1)
+  })
+  assert.equal(added().length, before + 1)
+  kit.dispose()
 })

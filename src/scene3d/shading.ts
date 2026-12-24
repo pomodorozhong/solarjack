@@ -15,11 +15,50 @@ const chunk = THREE.ShaderChunk
 
 // The shadow is handed to the banding step instead of dimming the light, so a
 // cast shadow and a side facing away end in the same tone, not two or three.
-const toonLighting = `float toonShadow = 1.0;\n${swap(
+// A stepped lamp brings its own measure of how far a surface faces it (see `toonFace`).
+const toonLighting = `float toonShadow = 1.0;\nfloat toonLit = -1.0;\n${swap(
   chunk.lights_toon_pars_fragment,
   'getGradientIrradiance( geometryNormal, directLight.direction ) * directLight.color',
-  'min( getGradientIrradiance( geometryNormal, directLight.direction ), vec3( toonShadow ) ) * directLight.color',
+  '( toonLit < 0.0 ? min( getGradientIrradiance( geometryNormal, directLight.direction ), vec3( toonShadow ) ) : vec3( toonLit ) ) * directLight.color',
 )}`
+
+/**
+ * Marks a light as stepped: its reach falls in two flat zones, not as a fade. A stepped light has no use
+ * for its decay, and three has no spare field to send to the shader, so a decay below 0 is the mark.
+ */
+export const STEPPED = -1
+
+// How far out something lies in a stepped light: 0 at the lamp, 1 at the end of its reach.
+// Bright in the middle, one dimmer ring, then nothing, with edges one screen pixel wide.
+const pool = `
+float toonPool( float out01 ) {
+	float edge = clamp( fwidth( out01 ), 0.0001, 0.05 );
+	float inner = 1.0 - smoothstep( 0.55 - edge, 0.55 + edge, out01 );
+	return mix( 0.4, 1.0, inner ) * ( 1.0 - smoothstep( 1.0 - edge, 1.0 + edge, out01 ) );
+}
+`
+
+let toonReach = swap(
+  chunk.lights_pars_begin,
+  'light.color *= getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay );',
+  `light.color *= pointLight.decay < 0.0
+			? toonPool( lightDistance / pointLight.distance )
+			: getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay );`,
+)
+// In a cone, whichever runs out first counts: the distance or the angle. So the zones never cross.
+toonReach = swap(
+  toonReach,
+  'float spotAttenuation = getSpotAttenuation( spotLight.coneCos, spotLight.penumbraCos, angleCos );',
+  `bool stepped = spotLight.decay < 0.0;
+		float spotAttenuation = stepped
+			? toonPool( max( length( lVector ) / spotLight.distance, ( 1.0 - angleCos ) / ( 1.0 - spotLight.coneCos ) ) )
+			: getSpotAttenuation( spotLight.coneCos, spotLight.penumbraCos, angleCos );`,
+)
+toonReach = swap(
+  toonReach,
+  'light.color *= getDistanceAttenuation( lightDistance, spotLight.distance, spotLight.decay );',
+  'if ( ! stepped ) light.color *= getDistanceAttenuation( lightDistance, spotLight.distance, spotLight.decay );',
+)
 
 // The filtered shadow is a soft ramp a few texels wide. Cut it at the halfway
 // line, one screen pixel wide, so its edge is as crisp as the bands.
@@ -38,32 +77,44 @@ float toonTurn( float facing, float shadowIntensity ) {
 	float edge = clamp( fwidth( facing ), 0.001, 0.05 );
 	return mix( 1.0, smoothstep( 0.08 - edge, 0.08 + edge, facing ), shadowIntensity );
 }
+// A small stepped lamp lights what faces it and nothing else. The usual bands would draw circles
+// of their own on a wall beside the lamp, and with the pool's edges they would make a target.
+float toonFace( float facing ) {
+	return smoothstep( 0.0, 2.0 * clamp( fwidth( facing ), 0.001, 0.05 ), facing );
+}
 `
 
-let toonLights: string = chunk.lights_fragment_begin
+let toonLights: string = swap(
+  chunk.lights_fragment_begin,
+  'getPointLightInfo( pointLight, geometryPosition, directLight );',
+  `getPointLightInfo( pointLight, geometryPosition, directLight );
+		toonLit = pointLight.decay < 0.0 ? toonFace( dot( geometryNormal, directLight.direction ) ) : -1.0;`,
+)
 for (const [light, info, map, coord] of [
   ['spotLight', 'getSpotLightInfo( spotLight, geometryPosition, directLight );', 'spotShadowMap', 'vSpotLightCoord'],
   ['directionalLight', 'getDirectionalLightInfo( directionalLight, directLight );', 'directionalShadowMap', 'vDirectionalShadowCoord'],
 ]) {
-  // Lights without a shadow map must not inherit the last light's shadow.
-  toonLights = swap(toonLights, info, `${info}\n\t\ttoonShadow = 1.0;`)
+  // Lights without a shadow map must not inherit the last light's shadow, nor its lit side.
+  toonLights = swap(toonLights, info, `${info}\n\t\ttoonShadow = 1.0;\n\t\ttoonLit = -1.0;`)
   toonLights = swap(
     toonLights,
     `directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( ${map}`,
-    `float thrown = ( directLight.visible && receiveShadow ) ? getShadow( ${map}`,
+    // Three writes this out once for each light, so the braces keep one light's names from the next.
+    `{ float thrown = ( directLight.visible && receiveShadow ) ? getShadow( ${map}`,
   )
   toonLights = swap(
     toonLights,
     `${coord}[ i ] ) : 1.0;`,
     `${coord}[ i ] ) : 1.0;
 		float turned = toonTurn( dot( geometryNormal, directLight.direction ), ${light}Shadow.shadowIntensity );
-		toonShadow = receiveShadow ? min( thrown, turned ) : 1.0;`,
+		toonShadow = receiveShadow ? min( thrown, turned ) : 1.0; }`,
   )
 }
 
 /** Turns three's toon material into ours: one crisp shadow tone, and never brighter than full. */
 export const celShade = (shader: Shader) => {
   let source = shader.fragmentShader
+  source = swap(source, '#include <lights_pars_begin>', pool + toonReach)
   source = swap(source, '#include <lights_toon_pars_fragment>', toonLighting + turnedAway)
   source = swap(source, '#include <shadowmap_pars_fragment>', crispShadow)
   source = swap(source, '#include <lights_fragment_begin>', toonLights)
