@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
 import {RAIL, TOP} from '../layout.ts'
-import {frontOf, loft, tube, type Ring} from '../shapes.ts'
+import {sleeveOf} from '../dealer.ts'
+import {frontOf, loft, ribbon, tube, type Ring} from '../shapes.ts'
 import {edgeOf} from '../table.ts'
 import {PI, base} from './props.ts'
 
@@ -428,7 +429,8 @@ const hearth = (k: Kit) => {
     ;(pool.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending
   }
 
-  const mouth = new THREE.Vector3(0, 0.95, 0.85).applyEuler(g.rotation).add(g.position)
+  // High enough that the ring where its light drops a tone on the floor falls past the walls and the wood stack.
+  const mouth = new THREE.Vector3(0, 1.3, 0.85).applyEuler(g.rotation).add(g.position)
   const fire = k.point('#ff9a4a', 5, mouth.x, mouth.y, mouth.z, 9)
   const inside = new THREE.Vector3(0, 0.75, -0.15).applyEuler(g.rotation).add(g.position)
   const coals = k.point('#ff7a30', 0.9, inside.x, inside.y, inside.z, 1.6)
@@ -498,6 +500,13 @@ const furniture = (k: Kit) => {
     k.add(loft([[0.012, w, d], [h * 0.45, w * 0.86, d * 0.8], [h * 0.85, w * 0.5, d * 0.42], [h, w * 0.12, d * 0.1]], {power: 2, seg: 28}), '#eaf1fb', x, 0, z, {...door, line: 0.7})
   }
 
+  // A striped woollen mat to stamp the snow off on, fringed at both ends.
+  k.box(1.1, 0.014, 0.56, ICE, 0.04, 0.008, 0.98, {...door, line: 0.5, cast: false})
+  for (const [x, w, c] of [[-0.43, 0.07, CREAM], [-0.31, 0.05, EMBER], [0.31, 0.05, EMBER], [0.43, 0.07, CREAM], [0, 0.12, CREAM], [0, 0.05, EMBER]] as [number, number, Col][]) {
+    k.box(w, 0.002, 0.56, c, 0.04 + x, w === 0.05 && !x ? 0.0185 : 0.0165, 0.98, {...door, ...plain})
+  }
+  for (const s of [-1, 1]) for (let i = 0; i < 12; i++) k.box(0.055, 0.008, 0.018, CREAM, 0.04 + s * 0.578, 0.006, 0.733 + i * 0.045, {...door, ...plain})
+
   // Pegs with a parka, a scarf and a hat; boots under them.
   const pegs = {parent: spot(k, -SIDE + 0.04, 0, -2.25, PI / 2)}
   k.rbox(0.95, 0.12, 0.05, DARK, 0, 1.82, 0.02, pegs)
@@ -531,7 +540,9 @@ const furniture = (k: Kit) => {
       const c = [EMBER, PINE, ICE, CREAM, '#b8862e'][Math.floor(k.rand() * 5)]
       if (k.rand() < 0.75) {
         k.box(w, h, 0.19, c, x + w / 2, y + 0.026 + h / 2, 0.14, {...nook, line: 0.5})
-        k.box(w + 0.002, 0.014, 0.192, '#c9964a', x + w / 2, y + h * 0.8, 0.14, {...nook, ...plain})
+        const trim = c === CREAM || c === '#b8862e' ? DARK : '#c9964a'
+        for (const at of [0.2, 0.8]) k.box(w + 0.002, 0.012, 0.192, trim, x + w / 2, y + 0.026 + h * at, 0.14, {...nook, ...plain})
+        k.box(w * 0.62, h * 0.2, 0.004, c === CREAM ? EMBER : CREAM, x + w / 2, y + 0.026 + h * 0.56, 0.236, {...nook, ...plain})
       } else k.cyl(w * 0.7, w * 0.75, h * 0.6, c, x + w / 2 + 0.02, y + 0.026 + h * 0.3, 0.14, {...nook, line: 0.5, seg: 14})
       x += w + (k.rand() < 0.2 ? 0.1 : 0.03)
     }
@@ -688,13 +699,15 @@ const dressTable = (k: Kit) => {
     for (const [y, r] of [[0.13, 0.503], [0.235, 0.532], [0.445, 0.532], [0.55, 0.503]]) k.cyl(r, r, 0.042, IRON, 0, y, z, {...small, seg: 44, cast: false})
 
     // An enamel mug of something hot and a plate of gingerbread within reach.
-    const [mx, mz] = [0.66, -0.05]
+    const [mx, mz] = [0.7, -0.08]
+    k.foot(0.041, mx, TOP, mz, small)
     k.add(loft([[0.003, 0.04, 0.04], [0.012, 0.043, 0.043], [0.085, 0.045, 0.045], [0.094, 0.047, 0.047]], {power: 2, seg: 24, steps: 3}), CREAM, mx, TOP, mz, small)
     k.add(new THREE.TorusGeometry(0.046, 0.0042, 6, 28), '#2f5f8a', mx, TOP + 0.095, mz, {...o, ...plain, rx: PI / 2})
     k.cyl(0.041, 0.041, 0.002, '#5a2f1c', mx, TOP + 0.0955, mz, {...o, ...plain, seg: 24})
     k.add(new THREE.TorusGeometry(0.027, 0.0065, 8, 18, PI * 1.2), CREAM, mx + 0.045, TOP + 0.05, mz + 0.012, {...small, rz: -PI * 0.6, ry: -0.2})
     for (const [x, y] of [[-0.012, 0.045], [0.018, 0.045]]) k.ball(0.011, k.glow('#fff4e4', 0.85), mx + x, TOP + 0.098, mz + y - 0.045, {...o, ...plain})
-    const [px, pz] = [0.79, 0.11]
+    const [px, pz] = [0.67, 0.12]
+    k.foot(0.062, px, TOP, pz, small)
     k.cyl(0.082, 0.062, 0.013, '#a9c4d8', px, TOP + 0.011, pz, {...small, seg: 28})
     k.cyl(0.062, 0.062, 0.002, CREAM, px, TOP + 0.018, pz, {...o, ...plain, seg: 26})
     for (const [x, zz, ry, y] of [[-0.024, 0.008, 0.4, 0.024], [0.03, -0.012, -0.5, 0.024], [0.004, 0.0, 1.2, 0.037]]) {
@@ -708,7 +721,17 @@ const dressTable = (k: Kit) => {
       k.add(new THREE.TorusGeometry(0.016, 0.0022, 5, 14), '#fbf4e6', px + x, TOP + y + 0.0055, pz + zz, {...o, ...plain, rx: PI / 2})
     }
   }, k.table!)
-  k.particles(9, '#e4e8f2', 0.13, [0.66, TOP + 0.24, -0.05], [0.04, 0.26, 0.03], [0, 0.1, 0], {sway: 0.05, sprite: 'puff', opacity: 0.35})
+  // Steam: small puffs that gather at the rim and thin out to nothing a hand's breadth above it.
+  const rim = TOP + 0.095
+  const steam = k.particles(26, '#e4e8f2', 0.05, [0.7, rim + 0.07, -0.08], [0.045, 0.14, 0.03], [0, 0.05, 0], {sway: 0.012, sprite: 'puff', opacity: 0.4}).material as THREE.PointsMaterial
+  const speck = steam.onBeforeCompile
+  steam.onBeforeCompile = (shader, renderer) => {
+    speck.call(steam, shader, renderer)
+    const from = 'if ( vNear <= 0.0 )'
+    if (!shader.vertexShader.includes(from)) throw new Error(`the speck shader no longer contains: ${from}`)
+    const [low, top] = [rim.toFixed(3), (rim + 0.13).toFixed(3)]
+    shader.vertexShader = shader.vertexShader.replace(from, `vNear *= smoothstep( ${low}, ${low} + 0.02, position.y ) * ( 1.0 - smoothstep( ${low} + 0.03, ${top}, position.y ) );\n\t${from}`)
+  }
 }
 
 /** The host: a hand-knitted jumper with a patterned yoke, a bobble hat and a big beard. */
@@ -716,11 +739,14 @@ const dressDealer = (k: Kit) => {
   const {body, head, arms} = k.dealer!
   const knit = '#e9dcbf'
   const shade = '#b7a37f'
-  const rings: Ring[] = [[0.72, 0.222, 0.158], [0.78, 0.226, 0.16], [0.95, 0.226, 0.158], [1.15, 0.262, 0.178, 0.006], [1.28, 0.28, 0.176, 0.002], [1.37, 0.228, 0.148, -0.004], [1.43, 0.135, 0.114, -0.004]]
-  const front = frontOf(rings, 2.5)
+  const rings: Ring[] = [[0.72, 0.222, 0.158], [0.78, 0.226, 0.16], [0.95, 0.228, 0.162], [1.15, 0.262, 0.184, 0.006], [1.28, 0.28, 0.186, 0.002], [1.37, 0.228, 0.158, -0.004], [1.43, 0.135, 0.122, -0.004]]
+  // Rounder than the body inside it, so that light turns the corner of the chest in one clean curve.
+  const power = 2.2
+  const front = frontOf(rings, power)
   k.batch(() => {
     const o = {parent: body, cast: false}
-    k.add(loft(rings, {power: 2.5}), knit, 0, 0, 0, {...o, line: 0.8})
+    // It takes no cast shadow: the arm's and the beard's would cut the pattern into splinters.
+    k.add(loft(rings, {power, seg: 56, steps: 8}), knit, 0, 0, 0, {...o, line: 0.8, receive: false})
     // Something lying on the chest, turned to follow its curve.
     const on = (geometry: THREE.BufferGeometry, c: Col, x: number, y: number, lift: number, rz = 0) => {
       const bend = Math.atan2(front(x - 0.01, y) - front(x + 0.01, y), 0.02)
@@ -728,7 +754,7 @@ const dressDealer = (k: Kit) => {
       g.position.set(x, y, front(x, y) + lift)
       g.rotation.y = bend
       body.add(g)
-      k.add(geometry, c, 0, 0, 0, {parent: g, ...plain, rz})
+      k.add(geometry, c, 0, 0, 0, {parent: g, ...plain, receive: false, rz})
     }
     // Bands of colour right round the chest, with stars and stitches worked into them.
     const wrap = (low: number, high: number, c: Col, out: number) => {
@@ -740,7 +766,7 @@ const dressDealer = (k: Kit) => {
         const mix = (n: 1 | 2 | 3) => (a[n] ?? 0) + ((b[n] ?? 0) - (a[n] ?? 0)) * t
         return [y, mix(1) + out, mix(2) + out, mix(3)]
       }
-      k.add(loft([0, 0.25, 0.5, 0.75, 1].map(t => at(low + (high - low) * t)), {power: 2.5, open: true, steps: 2}), c, 0, 0, 0, {...o, line: 0.3})
+      k.add(loft([0, 0.25, 0.5, 0.75, 1].map(t => at(low + (high - low) * t)), {power, open: true, steps: 2, seg: 56}), c, 0, 0, 0, {...o, line: 0.3, receive: false})
     }
     wrap(1.13, 1.235, PINE, 0.006)
     wrap(1.255, 1.275, EMBER, 0.005)
@@ -759,11 +785,37 @@ const dressDealer = (k: Kit) => {
     for (const x of [-0.13, -0.045, 0.045, 0.13]) {
       for (let y = 0.87; y < 1.03; y += 0.036) for (const s of [-1, 1]) on(new THREE.BoxGeometry(0.007, 0.034, 0.005), shade, x + s * 0.008, y, 0.002, s * 0.5)
     }
+
+    // A thick scarf wound once round the neck under the beard, its end thrown down one side.
+    const wool = '#33658f'
+    const s = {parent: body, cast: false, line: 0.6}
+    const loop = (a: number, out = 0): Vec => {
+      const near = Math.max(0, Math.cos(a))
+      return [Math.sin(a) * (0.158 + out), 1.448 - near * 0.068, 0.02 + Math.cos(a) * (0.118 + near * 0.03 + out)]
+    }
+    const turn = (from: number, to: number, n: number): Vec[] => Array.from({length: n + 1}, (_, i) => loop(from + ((to - from) * i) / n))
+    k.add(tube(turn(-PI, PI, 16), Array.from({length: 17}, () => 0.042), 26, 4), wool, 0, 0, 0, s)
+    for (let i = 0; i < 12; i++) {
+      const a = -PI + ((i + 0.5) / 12) * PI * 2
+      k.add(tube(turn(a - 0.055, a + 0.055, 2), [0.0455, 0.0455, 0.0455], 26, 3), CREAM, 0, 0, 0, {...s, ...plain})
+    }
+    const hang = (y: number, lift: number, across = 0): Vec => {
+      const x = 0.118 + (1.37 - y) * 0.09 + across
+      return [x, y, front(x, y) + 0.021 + lift]
+    }
+    const out: Vec = [0.42, 0.05, 1]
+    const wide = (y: number) => 0.036 + (1.37 - y) * 0.04
+    k.add(ribbon([[0.105, 1.385, front(0.105, 1.385) + 0.03], hang(1.33, 0.012), hang(1.24, 0), hang(1.15, 0)], [0.03, wide(1.33), wide(1.24), wide(1.15)], out, {thick: 0.01}), wool, 0, 0, 0, {...s, line: 0.55})
+    for (const y of [1.3, 1.245, 1.19]) k.add(ribbon([hang(y + 0.009, 0.003), hang(y - 0.009, 0.003)], [wide(y) + 0.001, wide(y) + 0.001], out, {thick: 0.0105}), CREAM, 0, 0, 0, {...s, ...plain})
+    for (let i = 0; i < 6; i++) {
+      const across = (i - 2.5) * 0.0148
+      k.add(tube([hang(1.152, -across * 0.1, across), hang(1.112, -across * 0.1, across * 1.1)], [0.0066, 0.005], 6, 2), i % 2 ? CREAM : wool, 0, 0, 0, {...s, line: 0.3})
+    }
   }, body)
 
   k.batch(() => {
     // The same bands round the sleeves, on the line the sleeves follow.
-    const path = [[0.15, 1.325, -0.01], [0.24, 1.29, 0], [0.335, 1.14, 0.07], [0.43, 1, 0.25], [0.445, 0.92, 0.5], [0.44, 0.88, 0.68]]
+    const {path} = sleeveOf(k.def.dealer)
     for (const s of [-1, 1]) {
       const curve = new THREE.CatmullRomCurve3(path.map(([x, y, z]) => new THREE.Vector3(x * s, y, z)), false, 'centripetal')
       for (const [t, r, h, c] of [[0.365, 0.0765, 0.06, PINE], [0.41, 0.074, 0.014, EMBER], [0.32, 0.0785, 0.014, EMBER]] as [number, number, number, Col][]) {
@@ -810,7 +862,8 @@ export const snowboundCabin: SceneDef = {
   sky: ['#1b2238', '#3a4a6e', '#7284a6'],
   fog: ['#2a221c', 0.012],
   hemi: ['#93a9dc', '#6a4632', 0.8],
-  key: {color: '#ffc583', power: 16, pos: [3, 2.35, -1.35], spot: true},
+  // High enough that all three of the dealer's tilted cards catch it alike: lower, the edge of a tone crosses one like a crease.
+  key: {color: '#ffc583', power: 16, pos: [3, 2.6, -1.35], spot: true},
   exposure: 1.12,
   bloom: [0.35, 0.5, 1],
   floor: 0.27,
@@ -835,7 +888,7 @@ export const snowboundCabin: SceneDef = {
   },
   dealer: {
     head: 'human', hat: 'none', skin: '#e8b48c', cloth: '#e9dcbf', accent: EMBER, hair: '#a4532a', eye: '#3c5a4a',
-    expression: 'calm', outfit: 'vest', neck: 'scarf', shirt: '#d9c9a6', metal: '#b7a37f', facialHair: 'beard',
+    expression: 'calm', outfit: 'vest', neck: 'none', shirt: '#d9c9a6', metal: '#b7a37f', facialHair: 'beard', fringe: false,
   },
   cardBack: '#2f5f8a',
   cardArt: c => {
@@ -862,10 +915,10 @@ export const snowboundCabin: SceneDef = {
     dressDealer(k)
 
     // The snow outside glows blue through the glass: a flat cool light across the left of the room.
-    const dusk = new THREE.DirectionalLight('#6f9cff', 0.75)
+    const dusk = new THREE.DirectionalLight('#6f9cff', 1.15)
     dusk.position.set(2.4, 2.2, -3.4)
     dusk.target.position.set(-2, 0.4, 0)
     k.root.add(dusk, dusk.target)
-    k.point('#ffb060', 0.8, -2.02, PANE.low + 0.2, BACK + 0.45, 2.6)
+    k.point('#ffb060', 0.6, -2.02, PANE.low + 0.2, BACK + 0.45, 2.2)
   },
 }

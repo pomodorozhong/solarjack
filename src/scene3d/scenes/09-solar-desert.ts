@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
-import {loft, tube, type Ring} from '../shapes.ts'
+import {loft, ribbon, tube, type Ring} from '../shapes.ts'
 import {base, PI} from './props.ts'
 
 // The idea: a noon poster. Flat bands of cobalt sky, ochre sand, terracotta rock,
@@ -75,40 +75,45 @@ const bandedSky = (k: Kit) => {
   dome.renderOrder = -1
 }
 
-/** Sand with wind ripples: short hard strokes, all leaning the same way. */
+/**
+ * Sand with wind ripples. Every ripple is a flat shape of its own, not part of a repeated picture: from the
+ * seat a picture's rows are squeezed into straight streaks, like floorboards. These wind, lie at a slant to
+ * the view, and come in patches with bare sand between.
+ */
 const sandGround = (k: Kit) => {
-  const size = 1024
-  const map = picture(size, size, c => {
-    c.fillStyle = SAND
-    c.fillRect(0, 0, size, size)
-    // Each stroke is drawn again past the edges, so the tiles join.
-    const stroke = (x: number, y: number, w: number, h: number, color: string) => {
-      c.fillStyle = color
-      for (const dx of [-size, 0, size]) {
-        for (const dy of [-size, 0, size]) {
-          c.beginPath()
-          c.moveTo(x + dx - w, y + dy)
-          c.bezierCurveTo(x + dx - w * 0.4, y + dy - h * 2.6, x + dx + w * 0.3, y + dy + h * 1.2, x + dx + w, y + dy - h)
-          c.bezierCurveTo(x + dx + w * 0.3, y + dy + h * 2.6, x + dx - w * 0.4, y + dy - h * 0.6, x + dx - w, y + dy)
-          c.fill()
-        }
-      }
+  k.add(new THREE.PlaneGeometry(140, 140), SAND, 0, 0, 0, {rx: -PI / 2, outline: false, cast: false})
+  // One ripple: a winding stroke, thin at both ends. `shift` moves it sideways for its sunlit edge.
+  const ripple = (long: number, thick: number, bend: number, phase: number, shift: number) => {
+    const steps = 20
+    const positions: number[] = []
+    const index: number[] = []
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const middle = Math.sin(t * PI * 1.7 + phase) * bend + shift
+      const half = thick * Math.sin(t * PI) ** 0.8
+      for (const side of [-1, 1]) positions.push(middle + side * half, 0, (0.5 - t) * long)
+      if (i < steps) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2)
     }
-    for (let row = 0; row < 15; row++) {
-      for (let i = 0; i < 4; i++) {
-        if (k.rand() < 0.25) continue
-        const x = (i + k.rand() * 0.6 + (row % 2) * 0.5) * 256
-        const y = row * 68 + k.rand() * 26
-        const w = 60 + k.rand() * 90
-        stroke(x, y, w, 5 + k.rand() * 4, '#c07c38')
-        stroke(x + 10, y + 11, w * 0.8, 3.5, '#eebb6c')
-      }
+    return mesh(positions, index)
+  }
+  const flat = {outline: false, cast: false}
+  for (const [turn, r, count, s] of [
+    [-1.5, 5, 4, 0.9], [-1.16, 6.6, 5, 1.1], [-1.0, 3.9, 3, 0.7], [-0.72, 8.2, 5, 1.2], [-0.6, 5.4, 3, 0.8], [-0.36, 7.4, 4, 1], [-0.2, 11, 4, 1.4],
+    [0.12, 7.6, 3, 0.9], [0.33, 6, 4, 0.9], [0.5, 9.4, 5, 1.3], [0.78, 5.6, 4, 0.9], [0.98, 7.6, 3, 1], [1.1, 4.2, 4, 0.75], [1.36, 6.2, 5, 1.1], [1.6, 4.6, 3, 0.9],
+  ]) {
+    const [x, z] = [EYE.x + Math.sin(turn) * r, EYE.z - Math.cos(turn) * r]
+    const ry = -turn - 0.55 + (k.rand() - 0.5) * 0.3
+    for (let i = 0; i < count; i++) {
+      // Longest in the middle of the patch.
+      const across = (i - (count - 1) / 2) * 0.46 * s
+      const long = (2 - Math.abs(across) * 0.9) * s * (0.8 + k.rand() * 0.35)
+      const along = (k.rand() - 0.5) * 0.7 * s
+      const [px, pz] = [x + Math.cos(ry) * across + Math.sin(ry) * along, z - Math.sin(ry) * across + Math.cos(ry) * along]
+      const phase = i * 0.25 + turn * 5
+      k.add(ripple(long, 0.045 * s, 0.17 * s, phase, 0), '#bd7936', px, 0.007, pz, {...flat, ry})
+      k.add(ripple(long * 0.86, 0.026 * s, 0.17 * s, phase, 0.07 * s), '#eebb6c', px, 0.009, pz, {...flat, ry})
     }
-    for (let i = 0; i < 70; i++) stroke(k.rand() * size, k.rand() * size, 3 + k.rand() * 4, 2.5, '#a8652f')
-  })
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.repeat.set(20, 20)
-  k.add(new THREE.PlaneGeometry(140, 140), k.mat('#ffffff', {map}), 0, 0, 0, {rx: -PI / 2, outline: false, cast: false})
+  }
 }
 
 /** A dune whose crest winds towards the table: sunlit on the right, its steep side dark on the left. */
@@ -166,7 +171,10 @@ const mesa = (k: Kit, x: number, z: number, w: number, h: number, turn: number) 
 
 // --- The solar field ---------------------------------------------------------------
 
-/** What a mirror shows, facet by facet: sky, a strip of desert, and glare. */
+/** Where the sun sits in a mirror that has caught it: the middle of one facet. */
+const HOT = {x: -0.3, y: 0.37}
+
+/** What a mirror shows, facet by facet: sky, a strip of desert, and glare, or most of the sun. */
 const mirrorPicture = (blaze: boolean) =>
   picture(1024, 640, c => {
     c.fillStyle = '#2b3138'
@@ -185,8 +193,12 @@ const mirrorPicture = (blaze: boolean) =>
         c.fillRect(-60, -60, 1200, 800)
         shape(c, '#79b8f2', [[-60, 330], [1200, 270], [1200, 800], [-60, 800]])
         shape(c, '#e2a050', [[-60, 560], [300, 520], [640, 565], [1200, 505], [1200, 800], [-60, 800]])
-        if (blaze) shape(c, '#ffffff', [[230, -60], [1000, -60], [560, 800], [-60, 800], [-60, 420]])
-        else {
+        if (blaze) {
+          // Only the facets round the sun are full of it. One more catches its edge.
+          if (j === 0 && (i === 1 || i === 2)) shape(c, '#ffffff', [[i === 1 ? 330 : -60, -60], [1200, -60], [1200, 800], [i === 1 ? 210 : -60, 800]])
+          else if (j && i === 1) shape(c, '#ffffff', [[-60, -60], [560, -60], [330, 800], [-60, 800]])
+          else shape(c, '#ffffff', [[210, -60], [250, -60], [0, 800], [-40, 800]])
+        } else {
           shape(c, '#ffffff', [[610, -60], [760, -60], [420, 800], [270, 800]])
           shape(c, '#ffffff', [[810, -60], [850, -60], [510, 800], [470, 800]])
         }
@@ -195,7 +207,7 @@ const mirrorPicture = (blaze: boolean) =>
     }
   })
 
-type Mirrors = {calm: THREE.Material; blaze: THREE.Material; shade: THREE.Material}
+type Mirrors = {calm: THREE.Material; blaze: THREE.Material; sun: THREE.Material; shade: THREE.Material}
 
 /** One sun-tracking mirror on its post. Returns where its face is, for the glints. */
 const heliostat = (k: Kit, m: Mirrors, x: number, z: number, s: number, blaze: boolean, lean = 0.5, off = 0) => {
@@ -217,6 +229,12 @@ const heliostat = (k: Kit, m: Mirrors, x: number, z: number, s: number, blaze: b
   const h = {...o, parent: head}
   k.box(2.5, 1.56, 0.07, IRON, 0, 0, 0, h)
   k.add(new THREE.PlaneGeometry(2.42, 1.48), blaze ? m.blaze : m.calm, 0, 0, 0.042, {parent: head, outline: false, cast: false, receive: false})
+  if (blaze) {
+    // The sun in the glass, brighter than anything lit, so that it flares.
+    const burst = {parent: head, outline: false, cast: false, receive: false}
+    k.add(new THREE.CircleGeometry(0.17, 28), m.sun, HOT.x, HOT.y, 0.05, burst)
+    k.add(star(0.62, 0.12), m.sun, HOT.x, HOT.y, 0.052, burst)
+  }
   if (near) {
     // The gearbox and the tube the mirror turns on, with ribs behind and clips at the edge.
     k.cyl(0.055, 0.055, 2.3, STEEL, 0, 0, -0.1, {...h, rz: PI / 2, seg: 10})
@@ -229,7 +247,8 @@ const heliostat = (k: Kit, m: Mirrors, x: number, z: number, s: number, blaze: b
     const spread = 1.35 * s
     k.add(new THREE.PlaneGeometry(2.4 * s, 1.0 * s), m.shade, x - (SUN[0] / SUN[1]) * spread, 0.02, z - (SUN[2] / SUN[1]) * spread, {rx: -PI / 2, rz: heading, outline: false, cast: false, receive: false})
   }
-  return new THREE.Vector3(0.7, 0.45, 0.1).applyEuler(head.rotation).add(head.position).multiplyScalar(s).applyEuler(g.rotation).add(g.position)
+  const at = blaze ? [HOT.x, HOT.y] : [0.7, 0.45]
+  return new THREE.Vector3(at[0], at[1], 0.1).applyEuler(head.rotation).add(head.position).multiplyScalar(s).applyEuler(g.rotation).add(g.position)
 }
 
 /** A four-pointed star, flat, with thin points. */
@@ -244,14 +263,14 @@ const star = (r: number, waist = 0.09) => {
   return new THREE.ShapeGeometry(outline)
 }
 
-const TOWER = {x: 15.2, z: -38, top: 8.7}
+const TOWER = {x: 12.8, z: -38, top: 7.6}
 
 /** The tower every mirror aims at, with its white-hot receiver. */
 const tower = (k: Kit) => {
   const {x, z, top} = TOWER
   const o = {cast: false, receive: false, line: lineAt(x, z) * 0.9}
   k.cyl(0.85, 1.35, top - 1.6, '#e8d3ae', x, (top - 1.6) / 2, z, {...o, seg: 16})
-  for (const y of [1.6, 3.7, 5.6]) k.cyl(1.3 - y * 0.055, 1.36 - y * 0.055, 0.7, CLAY, x, y, z, {...o, seg: 16, outline: false})
+  for (const y of [1.4, 3.2, 5]) k.cyl(1.3 - y * 0.055, 1.36 - y * 0.055, 0.7, CLAY, x, y, z, {...o, seg: 16, outline: false})
   k.cyl(1.75, 1.15, 0.5, IRON, x, top - 1.6, z, {...o, seg: 16})
   k.cyl(1.05, 1.05, 1.7, k.glow('#fff1c4', 1.8), x, top - 0.5, z, {seg: 16, outline: false, cast: false})
   for (let i = 0; i < 8; i++) {
@@ -427,11 +446,13 @@ const cart = (k: Kit, x: number, z: number, turn: number) => {
       k.cyl(0.05, 0.05, 0.24, IRON, px, 0.38, pz, {...thin, rx: PI / 2, seg: 8, outline: false})
     }
   }
-  // The folded arm with its long brush.
-  k.limb([-1.0, 0.6, 0.45], [-1.45, 2.1, 0.45], 0.05, STEEL, o)
-  k.limb([-1.45, 2.1, 0.45], [-2.0, 1.55, 0.45], 0.045, STEEL, o)
-  k.cyl(0.15, 0.15, 1.2, COBALT, -2.0, 1.5, 0.45, {...o, rx: PI / 2, seg: 14})
-  for (let i = 0; i < 4; i++) k.cyl(0.165, 0.165, 0.09, '#79b8f2', -2.0, 1.5, 0.05 + i * 0.27, {...thin, rx: PI / 2, seg: 14, outline: false})
+  // The arm, folded forward so that its long brush lies over the tank.
+  k.limb([-1.2, 0.58, 0], [-1.2, 1.84, 0], 0.05, STEEL, o)
+  k.limb([-1.2, 1.84, 0], [0.12, 1.84, 0], 0.035, STEEL, thin)
+  k.ball(0.085, BRASS, -1.2, 1.84, 0, thin)
+  k.limb([0.08, 1.45, 0], [0.08, 1.84, 0], 0.035, STEEL, thin)
+  k.cyl(0.16, 0.16, 1.05, COBALT, -0.52, 1.84, 0, {...o, rz: PI / 2, seg: 16})
+  for (let i = 0; i < 4; i++) k.cyl(0.175, 0.175, 0.09, '#79b8f2', -0.93 + i * 0.273, 1.84, 0, {...thin, rz: PI / 2, seg: 16, outline: false})
 }
 
 const crate = (k: Kit, x: number, y: number, z: number, s: number, turn: number) => {
@@ -441,9 +462,11 @@ const crate = (k: Kit, x: number, y: number, z: number, s: number, turn: number)
   g.scale.setScalar(s)
   k.root.add(g)
   const o = {parent: g, line: 0.8}
-  k.box(0.78, 0.58, 0.58, '#b07840', 0, 0.3, 0, o)
-  for (const sy of [0.06, 0.3, 0.54]) k.box(0.82, 0.13, 0.62, '#d09a58', 0, sy, 0, {...o, line: 0.4, cast: false})
-  for (const sx of [-0.36, 0.36]) k.box(0.14, 0.6, 0.66, WOOD, sx, 0.3, 0, {...o, line: 0.5, cast: false})
+  // Planks round a dark inside, held by a post at each corner.
+  k.box(0.76, 0.54, 0.56, '#6e4022', 0, 0.3, 0, o)
+  for (const sy of [0.105, 0.3, 0.495]) k.box(0.81, 0.165, 0.61, '#d09a58', 0, sy, 0, {...o, line: 0.4, cast: false})
+  for (const sx of [-0.375, 0.375]) for (const sz of [-0.275, 0.275]) k.box(0.1, 0.62, 0.1, '#a8683a', sx, 0.31, sz, {...o, line: 0.5, cast: false})
+  for (const sz of [-0.2, 0, 0.2]) k.box(0.84, 0.03, 0.18, '#d09a58', 0, 0.6, sz, {...o, line: 0.4, cast: false})
 }
 
 // --- The shade sails ---------------------------------------------------------------------
@@ -617,7 +640,7 @@ const dressTable = (k: Kit) => {
       g.position.set(x, 0, z)
       g.rotation.y = turn
       table.add(g)
-      k.add(bent, BRASS, 0, 0, 0, {parent: g, line: 0.55, cast: false})
+      k.add(bent, BRASS, 0, 0, 0, {parent: g, line: 0.4, cast: false})
       k.cyl(0.013, 0.013, 0.012, IRON, 0, 0.855, 0, {parent: g, line: 0.3, seg: 6, cast: false})
     }
     for (const x of [-0.92, -0.31, 0.31, 0.92]) clamp(x, 0.485, 0)
@@ -625,6 +648,7 @@ const dressTable = (k: Kit) => {
 
     // A brass sundial. At noon its shadow is short.
     const [sx, sz] = [0.72, 0.04]
+    k.foot(0.1, sx, 0.8, sz, small)
     k.cyl(0.092, 0.1, 0.022, BRASS, sx, 0.813, sz, {...small, seg: 28})
     k.cyl(0.078, 0.078, 0.004, CREAM, sx, 0.826, sz, {...small, seg: 28, outline: false})
     for (let i = 0; i < 12; i++) {
@@ -633,8 +657,10 @@ const dressTable = (k: Kit) => {
     }
     k.add(new THREE.ConeGeometry(0.05, 0.07, 4), CLAY, sx, 0.862, sz, {...small, ry: 0.4}).scale.x = 0.16
 
-    // A canteen in a felt jacket.
+    // A canteen in a felt jacket, standing in a wooden cradle.
     const [cx, cz] = [1.03, -0.1]
+    k.foot([0.13, 0.085], cx, 0.8, cz, small)
+    k.rbox(0.13, 0.03, 0.085, WOOD, cx, 0.816, cz, small)
     k.cyl(0.085, 0.085, 0.05, CREAM, cx, 0.888, cz, {...o, rx: PI / 2, ry: 0, seg: 26, line: 0.6})
     k.cyl(0.062, 0.062, 0.054, CLAY, cx, 0.888, cz, {...small, rx: PI / 2, seg: 24})
     k.add(star(0.05, 0.4), CREAM, cx, 0.888, cz + 0.0285, {...o, outline: false, cast: false})
@@ -644,6 +670,7 @@ const dressTable = (k: Kit) => {
 
     // A little cactus in a clay pot.
     const [px, pz] = [-1.05, -0.08]
+    k.foot(0.046, px, 0.8, pz, small)
     k.cyl(0.062, 0.046, 0.075, CLAY, px, 0.842, pz, {...small, seg: 18})
     k.cyl(0.07, 0.07, 0.02, '#e8713c', px, 0.882, pz, {...small, seg: 18})
     k.cyl(0.056, 0.056, 0.004, '#5a3a24', px, 0.893, pz, {...o, seg: 16, outline: false, cast: false})
@@ -657,12 +684,25 @@ const dressDealer = (k: Kit) => {
   k.batch(() => {
     // A head wrap: a soft crown, and lengths of cloth wound round it that cross at the front.
     const o = {parent: head, line: 0.6}
-    k.add(loft([[0.085, 0.178, 0.184], [0.13, 0.193, 0.198], [0.19, 0.176, 0.182], [0.24, 0.11, 0.115], [0.262, 0.03, 0.03]], {power: 2.1, seg: 32}), CLOTH, 0, 0, -0.008, o)
+    k.add(loft([[0.085, 0.178, 0.184], [0.13, 0.193, 0.198], [0.19, 0.176, 0.182], [0.24, 0.122, 0.127], [0.272, 0.08, 0.084], [0.288, 0.02, 0.02]], {power: 2.1, seg: 32}), CLOTH, 0, 0, -0.008, o)
     for (const [y, r, thick, tip, roll] of [[0.092, 0.166, 0.031, 0.1, 0.13], [0.122, 0.17, 0.033, 0.02, -0.17], [0.168, 0.157, 0.031, -0.06, 0.15], [0.205, 0.125, 0.029, -0.1, -0.12]]) {
       k.add(new THREE.TorusGeometry(r, thick, 10, 40), CLOTH, 0, y, -0.006, {...o, rx: PI / 2 + tip, ry: roll, cast: false})
     }
-    // Its loose end hangs behind one ear.
-    k.add(tube([[-0.15, 0.1, -0.08], [-0.195, 0.0, -0.07], [-0.2, -0.12, -0.03], [-0.215, -0.22, -0.01]], [0.03, 0.04, 0.046, 0.05], 10), CLOTH, 0, 0, 0, o)
+    // Its loose end hangs behind one ear: a flat length of cloth with two folds and a fringe.
+    const out: Vec = [-0.35, 0.1, 1]
+    const hang = (across: number, y: number, lift = 0): Vec => {
+      const t = (0.1 - y) / 0.3
+      return [-0.158 - 0.05 * Math.sqrt(Math.max(0, t)) + across - lift * 0.33, y, -0.075 + t * 0.05 + across * 0.35 + lift * 0.94]
+    }
+    k.add(ribbon([hang(0, 0.1), hang(0, 0.02), hang(0, -0.08), hang(0, -0.185)], [0.026, 0.034, 0.042, 0.05], out, {thick: 0.009}), CLOTH, 0, 0, 0, {...o, line: 0.55})
+    const FOLD = '#b0741c'
+    for (const [x, top, end] of [[-0.012, 0.02, -0.165], [0.016, -0.03, -0.172]]) {
+      k.add(ribbon([hang(x * 0.6, top, 0.0095), hang(x, (top + end) / 2, 0.0105), hang(x * 1.3, end, 0.0095)], [0.0014, 0.003, 0.0014], out, {thick: 0.002, round: true}), FOLD, 0, 0, 0, {parent: head, outline: false, cast: false})
+    }
+    for (let i = 0; i < 7; i++) {
+      const x = (i - 3) * 0.0145
+      k.add(tube([hang(x, -0.181), hang(x * 1.1, -0.222)], [0.006, 0.0046], 6, 2), i % 2 ? CLOTH : FOLD, 0, 0, 0, {parent: head, line: 0.3, cast: false})
+    }
     // Welding goggles, pushed up while the cards are out.
     const g = {parent: head, line: 0.4, cast: false}
     k.add(new THREE.TorusGeometry(0.199, 0.012, 8, 40), IRON, 0, 0.128, 0, {...g, rx: PI / 2 + 0.05})
@@ -674,6 +714,8 @@ const dressDealer = (k: Kit) => {
     k.rbox(0.03, 0.014, 0.02, BRASS, 0, 0.142, 0.21, g)
   }, head)
   k.batch(() => {
+    // Skin down to the scarf, over the rim of the robe that would show as a blue thread.
+    k.add(loft([[1.44, 0.082, 0.078], [1.462, 0.08, 0.076], [1.472, 0.056, 0.056]], {power: 2}), k.def.dealer.skin, 0, 0, 0, {parent: body, outline: false, cast: false})
     // The plant's badge, a small mirror in a brass sun.
     const [x, y, z] = [-0.155, 1.235, 0.142]
     for (let i = 0; i < 8; i++) {
@@ -739,7 +781,8 @@ export const solarDesert: SceneDef = {
     eye: '#1a1410',
     metal: BRASS,
   },
-  cardBack: '#d2591c',
+  // Night blue, so that a face-down card stands out from the orange rest it leans on.
+  cardBack: NIGHT,
   // The sun over a row of dunes.
   cardArt: c => {
     for (let i = 0; i < 16; i++) {
@@ -764,7 +807,7 @@ export const solarDesert: SceneDef = {
   },
   build: k => {
     bandedSky(k)
-    sandGround(k)
+    k.batch(() => sandGround(k))
 
     // Shadows past the shadow map's reach are drawn as flat shapes in the tone a real one would have.
     const sky = new THREE.Color('#a9c6ff').multiplyScalar(SKY_FILL)
@@ -776,7 +819,8 @@ export const solarDesert: SceneDef = {
     const mirrors: Mirrors = {
       shade: k.mat(`#${dark.getHexString()}`),
       calm: new THREE.MeshBasicMaterial({map: calmMap, color: new THREE.Color(1.05, 1.05, 1.05)}),
-      blaze: new THREE.MeshBasicMaterial({map: blazeMap, color: new THREE.Color(1.3, 1.26, 1.16)}),
+      blaze: new THREE.MeshBasicMaterial({map: blazeMap, color: new THREE.Color(1.1, 1.08, 1.04)}),
+      sun: k.glow('#fff6da', 2.8),
     }
     const glints: THREE.Vector3[] = []
 
@@ -852,7 +896,7 @@ export const solarDesert: SceneDef = {
       saguaro(k, 14.5, -1.8, 3, [[-1, 0.42, 0.36]])
       for (const [x, z, r] of [[-2.7, -4.6, 0.24], [-2.3, -4.35, 0.15], [3.7, -4.3, 0.26], [5.4, -0.4, 0.2], [-4.2, 0.2, 0.22]]) barrel(k, x, 0, z, r)
       agave(k, -3.7, -3.9, 0.85)
-      agave(k, 3.2, -3.1, 0.7)
+      agave(k, 4.1, -3, 0.7)
       agave(k, -5.9, 0.4, 0.8)
       boulders(k, 1.75, -6.6, 1)
       boulders(k, -4.8, -7.7, 1.2)
@@ -899,8 +943,8 @@ export const solarDesert: SceneDef = {
         one.scale.setScalar(size * (0.35 + 0.65 * Math.max(0, beat) ** 3))
       })
     })
-    // The receiver never goes out.
-    const beacon = k.add(star(4.4, 0.13), k.glow('#fff3cf', 1.6), TOWER.x, TOWER.top - 0.4, TOWER.z + 1.6, {outline: false, cast: false})
+    // The receiver never goes out. Its star hangs on the line from the eye, in front of the tower.
+    const beacon = k.add(star(2.4, 0.17), k.glow('#fff3cf', 1.6), TOWER.x * 0.96, TOWER.top - 0.4, EYE.z + (TOWER.z - EYE.z) * 0.96, {outline: false, cast: false})
     beacon.lookAt(EYE.x, 1.4, EYE.z)
     k.tick(time => beacon.scale.setScalar(1 + Math.sin(time * 2.3) * 0.07 + Math.sin(time * 5.1) * 0.04))
 

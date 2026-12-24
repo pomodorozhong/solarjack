@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
 import {TOP} from '../layout.ts'
-import {drape, frontOf, loft, sweep, type Ring} from '../shapes.ts'
+import {chestOf} from '../dealer.ts'
+import {drape, loft, ribbon as strap, sweep, tube, type Front} from '../shapes.ts'
 import {edgeOf} from '../table.ts'
 import {PI, base} from './props.ts'
 
@@ -198,10 +199,10 @@ const buildCave = (k: Kit, rock: Rocks) => {
       k.cyl(0.3, 0.32, h, rock.cold, x, h / 2, z, {seg: 6, line: 0.8})
     }
   })
-  k.add(new THREE.CircleGeometry(2.1, 40), '#17121a', 0, -0.1, -0.3, {rx: -PI / 2, outline: false, cast: false})
-  const ember = k.glow('#e05a14', 0.9)
-  for (const [x, z, rx, rz] of [[0, -0.3, 3, 2.8], [-3.9, -3.3, 1.45, 1.45], [-3.9, 0.3, 1, 1], [3.5, -1.6, 1.45, 1.45]]) {
-    k.add(new THREE.CircleGeometry(1, 32), ember, x, -0.13, z, {rx: -PI / 2, outline: false, cast: false}).scale.set(rx, rz, 1)
+  // The joints are dark under the table and near the seat, and glow only under the machines, where the lava is close.
+  const [dark, ember] = [k.glow('#17121a', 1), k.glow('#e05a14', 0.9)]
+  for (const [x, z, rx, rz, c] of [[0, -0.3, 3, 2.8, dark], [-3.9, 0.3, 1, 1, dark], [-3.9, -3.3, 1.45, 1.45, ember], [3.5, -1.6, 1.45, 1.45, ember]] as const) {
+    k.add(new THREE.CircleGeometry(1, 40), c, x, c === dark ? -0.12 : -0.13, z, {rx: -PI / 2, outline: false, cast: false}).scale.set(rx, rz, 1)
   }
 
   // The walls: packed columns that climb in steps from the lava to the roof, hottest at the foot.
@@ -256,12 +257,27 @@ const buildCave = (k: Kit, rock: Rocks) => {
 
   // Beyond the opening: islands and pillars that fade into the glow, kept low behind the dealer's head.
   for (const [x, z, h, r] of [[-4.6, -14, 3.4, 0.8], [-6, -15, 6, 1], [-3.2, -16, 1.6, 0.7], [4.4, -14.5, 2.4, 0.8], [6, -15, 5.4, 1], [2.9, -17, 1.3, 0.7], [-7.5, -17, 9, 1.4], [8, -17, 9, 1.4]]) {
-    k.cyl(r, r, h, rock.cold2, x, h / 2 + LAKE, z, {seg: 6, cast: false, ry: PI / 6})
-    k.cyl(r * 0.8, r * 0.8, h * 0.7, rock.warm, x + r * 1.5, h * 0.35 + LAKE, z + 0.3, {seg: 6, cast: false})
+    pillar(k, rock, x, z, h, r)
+    pillar(k, rock, x + r * 1.5, z + 0.3, h * 0.7, r * 0.8)
   }
 }
 
-const buildLava = (k: Kit) => {
+/** A pillar out in the lake: the walls' three tiers of heat, with a lighter tone on the side that faces the blaze. */
+const pillar = (k: Kit, rock: Rocks, x: number, z: number, h: number, r: number) => {
+  const o = {seg: 6, ry: PI / 6, outline: false, cast: false}
+  const hot = Math.min(h * 0.45, 0.5 + h * 0.08)
+  const warm = Math.min(h * 0.75, hot + 0.5 + h * 0.12)
+  const whole = new THREE.CylinderGeometry(r, r, h, 6).translate(0, h / 2 - (h + warm) / 2, 0)
+  const tiers = [[0, hot, rock.hot, '#ffa35a', '#c8581a'], [hot, warm, rock.warm, '#c0806a', '#55261c'], [warm, h, rock.cold2, '#7f6f8c', '#33202c']] as const
+  for (const [low, high, c, light, glow] of tiers) {
+    const [tall, y] = [high - low, LAKE + (low + high) / 2]
+    const tier = k.cyl(r, r, tall, c, x, y, z, o)
+    if (high === h) tier.add(k.outline(whole, 1.1))
+    k.add(new THREE.CylinderGeometry(r * 1.006, r * 1.006, tall, 2, 1, true, x < 0 ? 0 : -PI, (PI * 2) / 3), k.mat(light, {emissive: glow, power: 1}), x, y, z, o)
+  }
+}
+
+const buildLava = (k: Kit, rock: Rocks) => {
   const flat = {outline: false, cast: false}
   const crust = crustMap(k)
   crust.repeat.set(5, 5)
@@ -282,6 +298,17 @@ const buildLava = (k: Kit) => {
     for (const [r, h, c] of [[0.95, 0.05, '#ff7a1e'], [0.72, 0.13, '#ffae34'], [0.45, 0.2, '#ffe48a']] as const) {
       k.cyl(r * width * 0.8, r * width, h, k.glow(c, 1.15), x, LAKE + h / 2, z + 0.15, {...flat, seg: 14})
     }
+    // It breaks out from under a cluster of hanging columns, the outer ones longer, which hide where it starts.
+    k.batch(() => {
+      for (const [along, inwards, drop] of [[-1.32, 0.1, 1.1], [-0.44, 0.28, 0.3], [0.44, 0.22, 0.45], [1.32, 0.12, 0.85]]) {
+        const [px, , pz] = at(inwards, 0)
+        const [cx, cz, end, tip] = [px + side.x * along, pz + side.z * along, y - drop, 0.26]
+        const o = {seg: 6, ry, outline: false, cast: false}
+        const crown = k.cyl(0.5, 0.5, ROOF - end - tip, along < 0 ? rock.cold : rock.cold2, cx, (ROOF + end + tip) / 2, cz, o)
+        crown.add(k.outline(new THREE.CylinderGeometry(0.5, 0.45, ROOF - end, 6).translate(0, -tip / 2, 0), 1.1))
+        k.cyl(0.5, 0.45, tip, drop < 0.5 ? rock.hot : rock.warm, cx, end + tip / 2, cz, o)
+      }
+    })
   }
   fall(FALL, 1.5, -0.35)
   fall(FALL2, 0.85, PI / 2)
@@ -437,8 +464,20 @@ const buildCart = (k: Kit) => {
   k.batch(() => {
     // The hoist: two legs, a beam, and a hook on its chain.
     for (const z of [-3.35, 0.35]) {
-      k.limb([4.35, 0, z], [4.05, 2.75, z * 0.8 - 0.3], 0.065, IRON, {line: 0.8})
-      k.limb([3.05, 0, z + (z < 0 ? -0.35 : 0.15)], [4, 2.75, z * 0.8 - 0.3], 0.065, IRON, {line: 0.8})
+      const top: Vec = [4.03, 2.75, z * 0.8 - 0.3]
+      for (const [x, out] of [[4.35, 0], [3.05, z < 0 ? -0.35 : 0.15]]) {
+        const foot: Vec = [x, 0.05, z + out]
+        const leg = k.limb(foot, top, 0.065, '#625970', {line: 0.8})
+        // Bolted copper bands, and a plate on the rock. Where the ledge ends the foot has a column to itself.
+        const way = new THREE.Vector3(...top).sub(new THREE.Vector3(...foot))
+        for (const t of [0.2, 0.52]) {
+          const at = new THREE.Vector3(...foot).addScaledVector(way, t)
+          k.cyl(0.08, 0.08, 0.11, COPPER, at.x, at.y, at.z, {seg: 14, line: 0.5, cast: false}).quaternion.copy(leg.quaternion)
+          rivet(k, 0.02, '#e8b074', at.x - 0.05, at.y, at.z + 0.065, {line: 0.35, cast: false})
+        }
+        k.cyl(0.17, 0.19, 0.06, COPPER, x, 0.05, z + out, {seg: 6, line: 0.6})
+        if (!onLedge(x, z + out)) k.cyl(0.36, 0.38, 0.75, '#a4705a', x, -0.36, z + out, {seg: 6, line: 0.8, cast: false})
+      }
     }
     k.rbox(0.16, 0.2, 3.7, '#8a4c36', 4.03, 2.85, -1.5)
     for (let i = 0; i < 9; i++) rivet(k, 0.022, COPPER, 3.94, 2.85, -3.1 + i * 0.4, {line: 0.4, cast: false})
@@ -477,12 +516,14 @@ const dressTable = (k: Kit) => {
     // Organ pipes of basalt hang all round under the rail, with heat between them.
     for (let i = 0; i < edge.length; i += 2) {
       const [a, p, b] = [edge[i], edge[i + 1], edge[(i + 2) % edge.length]]
-      const h = 0.15 + (((i / 2) * 7) % 5) * 0.026
+      const h = 0.125 + (((i / 2) * 7) % 5) * 0.026
       const r = Math.hypot(b.x - a.x, b.z - a.z) * 0.72
       // A sixth of a turn less a half, so that a flat side faces out.
-      k.cyl(r, r * 0.96, h, i % 3 ? COLD : '#857b90', p.x - p.nx * (0.004 + r * 0.866), TOP - 0.035 - h / 2, p.z - p.nz * (0.004 + r * 0.866), {...o, seg: 6, ry: Math.atan2(p.nx, p.nz) + PI / 6, line: 0.45, cast: false})
+      k.cyl(r, r * 0.96, h, i % 3 ? COLD : '#857b90', p.x - p.nx * (0.004 + r * 0.866), TOP - 0.06 - h / 2, p.z - p.nz * (0.004 + r * 0.866), {...o, seg: 6, ry: Math.atan2(p.nx, p.nz) + PI / 6, line: 0.45, cast: false})
     }
     k.add(sweep(edge, [[-0.016, TOP - 0.19], [-0.016, TOP - 0.03]]), k.glow('#f0641a', 1), 0, 0, 0, {...o, outline: false, cast: false})
+    // An iron band under the studs covers the joint between the pipes and the rail.
+    k.add(sweep(edge, [[-0.03, TOP - 0.078], [0.013, TOP - 0.078], [0.013, TOP - 0.046], [-0.03, TOP - 0.046]], {closed: true, hard: true}), '#4a4250', 0, 0, 0, {...o, line: 0.5, cast: false})
     // More of them, standing, make the foot.
     const foot = -0.405
     for (let ring = 0; ring < 2; ring++) {
@@ -494,12 +535,19 @@ const dressTable = (k: Kit) => {
         k.cyl(0.088, 0.092, h, (i + ring) % 3 ? COLD : '#7b7088', Math.cos(a) * r, h / 2 + 0.012, foot + Math.sin(a) * r, {...o, seg: 6, line: 0.45, cast: ring === 1})
       }
     }
-    k.cyl(0.5, 0.5, 0.012, k.glow('#e8480e', 1), 0, 0.008, foot, {...o, seg: 30, outline: false, cast: false})
+    // A last ring stands wide enough to show below the skirt, in an unbroken circle of heat.
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * PI * 2
+      const h = 0.1 + ((i * 5) % 4) * 0.035
+      k.cyl(0.082, 0.086, h, i % 3 ? COLD : '#7b7088', Math.cos(a) * 0.62, h / 2 + 0.012, foot + Math.sin(a) * 0.62, {...o, seg: 6, line: 0.45, cast: false})
+    }
+    k.cyl(0.74, 0.74, 0.012, k.glow('#e8480e', 1), 0, 0.008, foot, {...o, seg: 40, outline: false, cast: false})
   }, table)
 
   // A pressure gauge on its own little stand, so the dealer can keep an eye on the well.
   const stand = standing(table, 0.66, TOP, 0.03, -0.42)
   k.batch(() => {
+    k.foot(0.058, 0, 0, 0, {parent: stand, seg: 6, line: 0.5})
     k.cyl(0.05, 0.058, 0.018, IRON, 0, 0.01, 0, {parent: stand, seg: 6, line: 0.5})
     k.cyl(0.012, 0.016, 0.05, COPPER, 0, 0.04, 0, {parent: stand, seg: 10, line: 0.4})
   }, stand)
@@ -510,10 +558,10 @@ const dressTable = (k: Kit) => {
   gauge(k, dial, 0.056, 2.3)
 }
 
-/** A plume of cartoon steam: balls that swell as they rise and shrink away at the top. */
+/** A plume of cartoon steam: balls that swell as they rise and shrink away at the top, close enough to share one outline. */
 const steam = (k: Kit, [x, y, z]: Vec, size: number, lean: number) => {
   const c = k.mat('#c4b0b4', {emissive: '#5a3c40', power: 1})
-  const puffs = Array.from({length: 11}, () => k.ball(0.32 * size, c, x, y, z, {cast: false, receive: false, outline: false}))
+  const puffs = Array.from({length: 15}, () => k.ball(0.34 * size, c, x, y, z, {cast: false, receive: false, line: 0.8}))
   k.tick(time =>
     puffs.forEach((puff, i) => {
       const t = (time * 0.11 + i / puffs.length) % 1
@@ -526,21 +574,23 @@ const steam = (k: Kit, [x, y, z]: Vec, size: number, lean: number) => {
 /** What the dealer wears to work beside a well: a leather apron, plates on the shoulders and long gauntlets. */
 const dressDealer = (k: Kit) => {
   const {body, arms} = k.dealer!
-  const chest: Ring[] = [[0.4, 0.2, 0.135], [0.75, 0.188, 0.126], [0.95, 0.196, 0.13], [1.15, 0.236, 0.15, 0.006], [1.28, 0.25, 0.142, 0.002], [1.37, 0.198, 0.112, -0.004]]
-  const front = frontOf(chest, 2.5)
+  const front = chestOf(k.def.dealer)
   const o = {parent: body, cast: false, line: 0.5}
   k.batch(() => {
-    k.add(drape(front, [[0.76, -0.17, 0.17], [1, -0.165, 0.165], [1.25, -0.172, 0.172]], 0.034, 0.022), LEATHER, 0, 0, 0, {...o, line: 0.7})
-    k.add(drape(front, [[1.215, -0.174, 0.174], [1.25, -0.172, 0.172]], 0.041, 0.02), '#5e3220', 0, 0, 0, o)
+    k.add(drape(front, [[0.76, -0.17, 0.17], [1, -0.165, 0.165], [1.235, -0.172, 0.172]], 0.034, 0.022), LEATHER, 0, 0, 0, {...o, line: 0.7})
+    k.add(drape(front, [[1.2, -0.174, 0.174], [1.238, -0.172, 0.172]], 0.046, 0.006), '#5e3220', 0, 0, 0, o)
+    // Its straps go up under the cape, and its ties run round the waist.
+    for (const x of [-0.14, 0.14]) k.add(drape(front, [[1.2, x - 0.02, x + 0.02], [1.3, x - 0.02, x + 0.02]], 0.026, 0.006), '#5e3220', 0, 0, 0, o)
+    k.add(loft([[0.888, 0.216, 0.157], [0.967, 0.219, 0.16]], {power: 2.5}), '#5e3220', 0, 0, 0, o)
     // A pocket with a spanner in it.
     k.rbox(0.028, 0.1, 0.012, '#a79db0', -0.077, 1.088, front(-0.077, 1.088) + 0.043, {...o, rz: 0.12, line: 0.35})
     k.add(new THREE.TorusGeometry(0.02, 0.008, 6, 14, PI * 1.5), '#a79db0', -0.083, 1.138, front(-0.08, 1.13) + 0.043, {...o, rz: -0.6, line: 0.35})
     k.add(drape(front, [[0.88, -0.135, 0.06], [1.045, -0.135, 0.06]], 0.058, 0.03), '#713c24', 0, 0, 0, o)
     for (const x of [-0.118, 0.043]) rivet(k, 0.009, COPPER, x, 1.03, front(x, 1.03) + 0.052, {...o, line: 0.3})
     for (const s of [-1, 1]) {
-      rivet(k, 0.017, COPPER, s * 0.14, 1.232, front(0.14, 1.232) + 0.044, {...o, line: 0.35}).scale.z = 0.6
+      rivet(k, 0.017, COPPER, s * 0.14, 1.218, front(0.14, 1.218) + 0.049, {...o, line: 0.35}).scale.z = 0.6
       // Two overlapping plates on each shoulder, riveted, over the hood's cape.
-      for (const [r, x, y, tilt, c] of [[0.125, 0.305, 1.265, 0.95, '#7c4630'], [0.13, 0.25, 1.325, 0.6, '#a8603a']] as const) {
+      for (const [r, x, y, tilt, c] of [[0.125, 0.325, 1.262, 0.95, '#7c4630'], [0.13, 0.27, 1.325, 0.6, '#a8603a']] as const) {
         const plate = k.add(new THREE.SphereGeometry(r, 22, 10, 0, PI * 2, 0, PI * 0.46), c, s * x, y, 0, {...o, rz: s * -tilt, receive: false, line: 0.7})
         plate.scale.set(1, 0.72, 1.12)
       }
@@ -562,6 +612,85 @@ const dressDealer = (k: Kit) => {
       ring(0.705, 0.88, 0.063, 0.061, 0.024, COPPER, 0.4)
     }
   }, arms)
+  dressHead(k)
+  // Nothing but his coat and hood is made of this cloth.
+  edgeLit(k.mat(k.def.dealer.cloth), '#d2561c', 0.9)
+}
+
+/**
+ * Orange light from the lake on a material, as one crisp band where a surface turns outwards and back. A real
+ * lamp behind the dealer strong enough to show on dark cloth would also flood the floor and the machines.
+ */
+const edgeLit = (material: THREE.Material, color: Col, power: number) => {
+  const shade = material.onBeforeCompile
+  material.onBeforeCompile = (shader, renderer) => {
+    shade.call(material, shader, renderer)
+    const end = 'vec3 outgoingLight = lit + totalEmissiveRadiance;'
+    if (!shader.fragmentShader.includes(end)) throw new Error('the cel shader has no place for the edge light')
+    shader.uniforms.edgeColor = {value: new THREE.Color(color).multiplyScalar(power)}
+    shader.fragmentShader = `uniform vec3 edgeColor;\n${shader.fragmentShader}`.replace(
+      end,
+      `${end}
+      vec3 turned = inverseTransformDirection( normal, viewMatrix );
+      // The lake lies on both sides of him, so the light comes from the left and from the right.
+      float facing = dot( vec3( abs( turned.x ), turned.yz ), normalize( vec3( 0.8, 0.1, -0.5 ) ) ) - 0.36;
+      float soft = clamp( fwidth( facing ), 0.001, 0.1 );
+      outgoingLight = mix( outgoingLight, edgeColor, smoothstep( -soft, soft, facing ) );`,
+    )
+  }
+}
+
+/** The heat hood: a peaked cowl over the plain one, edged with riveted leather, a copper brow plate and a throat strap. */
+const dressHead = (k: Kit) => {
+  const {head} = k.dealer!
+  const o = {parent: head, cast: false}
+  const [cols, from] = [48, -0.32]
+  /** One pointed arch round the face: how far forward, half its width, its height and its peak. */
+  type Arch = [z: number, w: number, h: number, peak: number, lift?: number]
+  const cowl = (arches: Arch[], hard: boolean) => {
+    const positions: number[] = []
+    const index: number[] = []
+    const row = ([z, w, h, peak, lift = 0]: Arch) => {
+      const start = positions.length / 3
+      for (let i = 0; i <= cols; i++) {
+        const a = PI * (from + (i / cols) * (1 - 2 * from))
+        const up = Math.max(0, Math.sin(a))
+        positions.push(Math.cos(a) * w, 0.006 + lift + Math.sin(a) * h + peak * Math.max(0, 1 - Math.abs(a - PI / 2) / 0.75) ** 1.3, z + up * 0.032)
+      }
+      return start
+    }
+    const join = (a: number, b: number) => {
+      for (let i = 0; i < cols; i++) index.push(a + i, b + i, a + i + 1, a + i + 1, b + i, b + i + 1)
+    }
+    if (hard) for (let i = 0; i < arches.length - 1; i++) join(row(arches[i]), row(arches[i + 1]))
+    else arches.map(row).forEach((start, i, all) => i > 0 && join(all[i - 1], start))
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(index)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+  k.batch(() => {
+    k.add(cowl([[0.095, 0.2, 0.228, 0.055], [0.07, 0.232, 0.256, 0.065], [0.02, 0.246, 0.266, 0.08], [-0.05, 0.25, 0.268, 0.092], [-0.13, 0.226, 0.25, 0.095, 0.01], [-0.21, 0.16, 0.19, 0.11, 0.03], [-0.29, 0.05, 0.07, 0.08, 0.07], [-0.31, 0.004, 0.004, 0.01, 0.1]], false), k.def.dealer.cloth, 0, 0, 0, {...o, line: 0.8})
+    k.add(cowl([[0.07, 0.157, 0.187, 0.04], [0.114, 0.157, 0.187, 0.04], [0.114, 0.206, 0.234, 0.07], [0.075, 0.21, 0.238, 0.072]], true), LEATHER, 0, 0, 0, {...o, line: 0.6})
+    for (const s of [-1, 1]) {
+      for (const a of [-0.42, 0.02, 0.46, 0.88]) rivet(k, 0.0115, COPPER, s * Math.cos(a) * 0.182, 0.006 + Math.sin(a) * 0.211, 0.114 + Math.max(0, Math.sin(a)) * 0.032, {...o, line: 0.35})
+    }
+    const brow: Front = x => 0.173 - x * x * 1.5
+    k.add(drape(brow, [[0.158, -0.012, 0.012], [0.188, -0.078, 0.078], [0.226, -0.066, 0.066], [0.29, -0.022, 0.022], [0.314, -0.004, 0.004]], 0, 0.014), COPPER, 0, 0, 0, {...o, line: 0.6})
+    for (const [x, y] of [[-0.052, 0.206], [0.052, 0.206], [0, 0.268]]) rivet(k, 0.0095, '#e8b074', x, y, brow(x, y) + 0.002, {...o, line: 0.35})
+    // The strap covers the ends of the hood's edge.
+    const round = [-1.75, -1.2, -0.6, 0, 0.6, 1.2, 1.75].map((a): Vec => [Math.sin(a) * 0.182, -0.187, 0.012 + Math.cos(a) * 0.172])
+    k.add(strap(round, round.map(() => 0.025), at => new THREE.Vector3(at.x, 0, at.z - 0.012).normalize(), {thick: 0.007}), '#5e3220', 0, 0, 0, {...o, line: 0.6})
+    k.rbox(0.07, 0.066, 0.012, COPPER, 0, -0.187, 0.195, {...o, line: 0.5})
+    k.rbox(0.044, 0.04, 0.012, '#3a1f14', 0, -0.187, 0.198, {...o, outline: false})
+    k.rbox(0.008, 0.056, 0.008, '#e8b074', 0.004, -0.187, 0.206, {...o, outline: false})
+    // The lantern's own face is small. Heavier brows and a crooked scowl are laid over it.
+    const paint = k.glow('#24130a', 1)
+    const flat = {...o, outline: false}
+    for (const s of [-1, 1]) k.add(tube([[s * 0.011, 0.047, 0.103], [s * 0.04, 0.06, 0.103], [s * 0.07, 0.078, 0.101]], [0.007, 0.0085, 0.004], 8), paint, 0, 0, 0, flat)
+    k.add(tube([[-0.046, -0.028, 0.107], [-0.022, -0.0165, 0.109], [0, -0.0095, 0.109], [0.022, -0.0135, 0.109], [0.046, -0.004, 0.107]], [0.0035, 0.006, 0.007, 0.006, 0.0035], 8), paint, 0, 0, 0, flat)
+  }, head)
 }
 
 export const geothermalCavern: SceneDef = {
@@ -610,12 +739,14 @@ export const geothermalCavern: SceneDef = {
     head: 'lantern',
     hat: 'hood',
     outfit: 'coat',
-    expression: 'sly',
+    expression: 'stern',
     skin: '#3a2a26',
     cloth: '#45405a',
     accent: '#a8401e',
     hair: '#111',
-    eye: '#ffa632',
+    eye: '#ff9a2c',
+    flame: 1.9,
+    hem: LEATHER,
     shirt: '#c9b79c',
     gloves: LEATHER,
     metal: '#e09a58',
@@ -640,7 +771,7 @@ export const geothermalCavern: SceneDef = {
   build: k => {
     const rock = rocks(k)
     k.batch(() => buildCave(k, rock))
-    buildLava(k)
+    buildLava(k, rock)
     buildWell(k)
     buildCart(k)
     buildLamp(k)
@@ -663,7 +794,6 @@ export const geothermalCavern: SceneDef = {
     const spark = {sway: 0.35, add: true}
     k.particles(80, '#ffae52', 0.05, [0, 2, -7], [12, 5, 7], [0.05, 0.55, 0.1], spark)
     k.particles(36, '#ffc070', 0.035, [0, 1.8, -2.6], [7, 3.6, 3], [0, 0.4, 0], spark)
-    k.particles(12, '#ffb48a', 1.5, [4.5, 0.3, -6.5], [2.4, 1.6, 1.2], [0, 0.28, 0], {sway: 0.22, opacity: 0.17, sprite: 'puff'})
     steam(k, [-3.55, 2.45, -3.7], 1, 0.3)
     steam(k, [-4.35, 0.8, -0.3], 0.55, 0.15)
   },

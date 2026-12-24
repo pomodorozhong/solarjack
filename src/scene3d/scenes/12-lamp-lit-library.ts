@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
+import {chestOf} from '../dealer.ts'
 import {drape, loft, tube} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
@@ -290,6 +291,21 @@ const world: Paint = c => {
   }
 }
 
+/** The glass of the banker's lamp, unrolled: its lower front edge on the left, its near end at the top. */
+const bankersGlass: Paint = c => {
+  for (const [at, fill] of [[0, '#125235'], [0.14, '#1f7a4c'], [0.44, '#38a066'], [0.7, '#1f7a4c']] as const) {
+    c.fillStyle = fill
+    c.fillRect(at, 0, 1 - at, 1)
+  }
+  // One gleam along the shoulder, broken near its end.
+  c.strokeStyle = '#d8f6d4'
+  c.lineCap = 'round'
+  c.lineWidth = 0.028
+  c.beginPath()
+  for (const [a, b] of [[0.1, 0.72], [0.8, 0.85]]) (c.moveTo(0.36, a), c.lineTo(0.36, b))
+  c.stroke()
+}
+
 /** The desk's leather: a gilt-tooled border, corner sprays, and the pools the lamps throw. */
 const leather: Paint = c => {
   c.fillStyle = '#2c6a4c'
@@ -539,15 +555,22 @@ const buildCatalogue = (k: Kit, x: number, z: number) => {
   // The bust.
   const bust = new THREE.Group()
   bust.position.set(0.38, 1.08, 0)
-  bust.rotation.y = 0.5
+  bust.rotation.y = -0.3
   g.add(bust)
   const b = {parent: bust, line: 0.7}
   const plaster = '#d9d2c4'
   block(k, 0.22, 0.06, 0.2, DARK, 0, 0.03, 0, b)
   k.add(loft([[0.06, 0.06, 0.06], [0.13, 0.05, 0.05], [0.17, 0.15, 0.09], [0.24, 0.17, 0.1], [0.3, 0.07, 0.065], [0.38, 0.055, 0.06]], {power: 2.2}), plaster, 0, 0, 0, b)
   k.add(loft([[0.35, 0.04, 0.05, 0.02], [0.41, 0.078, 0.09, 0.006], [0.5, 0.09, 0.1], [0.57, 0.07, 0.08], [0.6, 0.02, 0.02]], {power: 2.1}), plaster, 0, 0, 0, b)
-  k.add(tube([[0, 0.49, 0.09], [0, 0.45, 0.115]], [0.012, 0.018], 8), plaster, 0, 0, 0, {...b, line: 0.3})
-  k.add(tube([[-0.045, 0.4, 0.075], [0, 0.35, 0.095], [0.045, 0.4, 0.075]], [0.022, 0.05, 0.022], 10), plaster, 0, 0, 0, {...b, line: 0.4})
+  // A strong brow over hollow eyes, a long nose and a full beard, all bold enough to read across the room.
+  const hollow = {...b, outline: false, cast: false}
+  for (const s of [-1, 1]) {
+    k.ball(1, '#6f6a80', s * 0.036, 0.488, 0.088, hollow).scale.set(0.021, 0.015, 0.012)
+    k.add(tube([[s * 0.012, 0.506, 0.103], [s * 0.04, 0.514, 0.098], [s * 0.072, 0.502, 0.07]], [0.011, 0.012, 0.007], 8), plaster, 0, 0, 0, {...b, line: 0.3})
+  }
+  k.add(tube([[0, 0.505, 0.1], [0, 0.468, 0.12], [0, 0.45, 0.122]], [0.01, 0.013, 0.019], 8), plaster, 0, 0, 0, {...b, line: 0.35})
+  k.add(loft([[0.27, 0.012, 0.012, 0.105], [0.32, 0.045, 0.035, 0.085], [0.38, 0.07, 0.05, 0.06], [0.42, 0.076, 0.045, 0.045]], {power: 2.2, seg: 18}), plaster, 0, 0, 0, {...b, line: 0.45})
+  k.add(tube([[-0.042, 0.408, 0.092], [0, 0.424, 0.112], [0.042, 0.408, 0.092]], [0.008, 0.013, 0.008], 8), plaster, 0, 0, 0, {...b, line: 0.35})
   for (let i = 0; i < 9; i++) bead(k, 0.036, plaster, Math.cos(i * 0.7) * 0.082, 0.55 + (i % 2) * 0.02, Math.sin(i * 0.7) * 0.085, {...b, line: 0.4})
 }
 
@@ -643,9 +666,9 @@ const buildDesk = (k: Kit) => {
   }
 
   for (const s of [-1, 1]) {
-    // A pedestal of drawers. Its front faces the player, its side the room.
+    // A pedestal of drawers on a plinth. Its front faces the player, its side the room.
     block(k, 0.5, 0.5, 1.1, WOOD, s * 0.86, 0.36, -0.31, o)
-    block(k, 0.54, 0.05, 1.14, DARK, s * 0.86, 0.12, -0.31, {...o, line: 0.6, cast: false})
+    block(k, 0.54, 0.12, 1.14, DARK, s * 0.86, 0.083, -0.31, {...o, line: 0.6})
     for (let i = 0; i < 3; i++) {
       const y = 0.22 + i * 0.145
       block(k, 0.42, 0.125, 0.03, TRIM, s * 0.86, y, 0.245, {...o, line: 0.6, cast: false})
@@ -658,17 +681,30 @@ const buildDesk = (k: Kit) => {
   const lamp = at(1.0, -0.2, -0.32)
   const l = {parent: lamp, line: 0.6}
   k.add(loft([[0, 0.105, 0.085], [0.014, 0.105, 0.085], [0.024, 0.07, 0.055], [0.045, 0.022, 0.022]], {power: 2, seg: 28, steps: 3}), BRASS, 0, 0.004, 0, l)
+  k.foot(0.105, 0, -0.003, 0, l).scale.z = 0.82
   k.cyl(0.011, 0.014, 0.28, BRASS, 0, 0.18, 0, {...l, seg: 10})
   for (const y of [0.09, 0.27]) k.ball(0.022, BRASS, 0, y, 0, {...l, line: 0.5, cast: false})
   const yoke = k.add(new THREE.TorusGeometry(0.075, 0.007, 8, 24, PI), BRASS, 0, 0.385, 0, {...l, rz: PI, line: 0.4, cast: false})
   yoke.scale.x = 1.7
-  const hood = new THREE.CylinderGeometry(0.078, 0.078, 0.36, 24, 1, true, -PI * 0.55, PI * 1.1)
-  const glass = k.mat(GLASS, {emissive: '#35c874', power: 0.42})
+  // The shade is a trough of glass, open below, its front edge a little lower than its back one.
+  // Angles run round the lamp's length, from the player's side upwards.
+  const [from, span] = [-0.35, PI * 1.06]
+  const bend = (r: number, length: number) => new THREE.CylinderGeometry(r, r, length, 32, 1, true, from, span)
+  const glass = k.mat('#ffffff', {map: picture(1, 1, 256, bankersGlass), emissive: '#1f9a58', power: 0.14})
+  k.add(bend(0.078, 0.36), glass, 0, 0.375, 0, {...l, line: 0.5, cast: false}).rotation.set(0, 0, PI / 2)
   // The glass is one sheet, so give it a second face to look at from below.
-  k.add(hood, glass, 0, 0.375, 0, {...l, line: 0.5, cast: false}).rotation.set(0, 0, PI / 2)
   const lit = k.glow('#ffe0a0', 1.15)
   lit.side = THREE.BackSide
-  k.add(new THREE.CylinderGeometry(0.073, 0.073, 0.35, 24, 1, true, -PI * 0.55, PI * 1.1), lit, 0, 0.375, 0, {...l, outline: false, cast: false}).rotation.set(0, 0, PI / 2)
+  k.add(bend(0.073, 0.35), lit, 0, 0.375, 0, {...l, outline: false, cast: false}).rotation.set(0, 0, PI / 2)
+  const rim = (x: number, a: number): Vec => [x, 0.375 + Math.sin(a) * 0.079, Math.cos(a) * 0.079]
+  const brass = {...l, line: 0.35, cast: false}
+  for (const a of [from, from + span]) k.limb(rim(-0.18, a), rim(0.18, a), 0.0045, BRASS, brass)
+  for (const s of [-1, 1]) {
+    // The ends are glass too, bound in brass.
+    k.add(new THREE.CylinderGeometry(0.077, 0.077, 0.006, 32, 1, false, from, span), '#17603d', s * 0.177, 0.375, 0, {...l, outline: false, cast: false}).rotation.set(0, 0, PI / 2)
+    const bow = Array.from({length: 9}, (_, i) => rim(s * 0.18, from + (span * i) / 8))
+    k.add(tube(bow, bow.map(() => 0.0045), 8, 3), BRASS, 0, 0, 0, brass)
+  }
   for (const s of [-1, 1]) k.cyl(0.02, 0.02, 0.014, BRASS, s * 0.185, 0.375, 0, {...l, rz: PI / 2, line: 0.4, cast: false})
   k.cyl(0.022, 0.022, 0.24, k.glow('#fff0c0', 1.8), 0, 0.365, 0, {parent: lamp, rz: PI / 2, outline: false, cast: false})
   k.cyl(0.002, 0.002, 0.12, BRASS, 0.09, 0.29, 0.05, {...l, outline: false, cast: false})
@@ -679,6 +715,7 @@ const buildDesk = (k: Kit) => {
   // Inkwell and quill.
   const ink = at(0.62, -0.03)
   k.add(loft([[0, 0.036, 0.036], [0.03, 0.038, 0.038], [0.045, 0.02, 0.02], [0.058, 0.022, 0.022]], {power: 3, seg: 20}), '#35588f', 0, 0, 0, {parent: ink, line: 0.5})
+  k.foot(0.036, 0, -0.003, 0, {parent: ink, line: 0.5})
   k.cyl(0.023, 0.023, 0.01, BRASS, 0, 0.06, 0, {parent: ink, line: 0.4, cast: false})
   k.add(tube([[0, 0.03, 0], [0.03, 0.12, -0.01], [0.075, 0.23, -0.02]], [0.0025, 0.0035, 0.002], 6), PAGE, 0, 0, 0, {parent: ink, line: 0.3, cast: false})
   k.add(drape(() => 0, [[0.07, -0.002, 0.002], [0.12, -0.02, 0.018], [0.2, -0.024, 0.02], [0.27, -0.002, 0.002]], 0.001, 0.004), PAGE, 0, 0, -0.012, {parent: ink, rz: -0.33, line: 0.4, cast: false})
@@ -729,10 +766,14 @@ const dressDealer = (k: Kit) => {
   }, head)
   k.batch(() => {
     const o = {parent: body, line: 0.35, cast: false}
-    // Patch pockets with a ribbed top.
+    // Patch pockets with a ribbed top, clear of the lapels.
+    const chest = chestOf(k.def.dealer)
     for (const s of [-1, 1]) {
-      block(k, 0.09, 0.1, 0.02, '#a86f2c', s * 0.14, 0.93, 0.112, {...o, ry: s * 0.5})
-      block(k, 0.096, 0.022, 0.024, '#7d4f22', s * 0.14, 0.975, 0.114, {...o, ry: s * 0.5})
+      const edges = (inner: number, outer: number): [number, number] => (s > 0 ? [inner, outer] : [-outer, -inner])
+      const patch = (low: number, high: number, inner: number, outer: number, lift: number, c: Col) =>
+        k.add(drape(chest, [[low, ...edges(inner, outer)], [high, ...edges(inner, outer)]], lift, 0.004), c, 0, 0, 0, o)
+      patch(0.86, 0.975, 0.142, 0.185, 0.01, '#a86f2c')
+      patch(0.965, 0.988, 0.14, 0.188, 0.0165, '#7d4f22')
     }
   }, body)
 }
@@ -849,9 +890,11 @@ export const lampLitLibrary: SceneDef = {
       }
     })
 
-    k.point('#ffb060', 3.4, -2.1, 1.75, -3.5, 5)
-    k.point('#ffb060', 3.4, 2.3, 1.75, -3.5, 5)
-    k.point('#ffb060', 3, 3.7, 1.9, -1.2, 5)
+    // The sconces throw pools with a crisp edge from their own globes, so the clock is lit on the side that faces one.
+    for (const [x, z] of [[-1.93, -4.14], [1.93, -4.14], [4.26, -1.36]]) k.point('#ffb060', 2.4, x, 1.785, z, 1.7, {step: true})
+    // What the walls send back of it, faint and even.
+    k.point('#ff9a50', 2, 2.6, 1.9, -2.2, 7)
+    k.point('#ffb060', 1.5, -1.6, 1.9, -2.3, 4.5)
     // The moon's own fill on the left wall, and its rim on the dealer's shoulders.
     k.point('#7fa4f0', 11, -2.5, 2.5, -1.2, 8)
     k.point('#7fa4f0', 4, 0.7, 2.5, -2.9, 5)

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
-import {drape, frontOf, loft, tube, type Hem, type Ring} from '../shapes.ts'
+import {chestOf, faceOf} from '../dealer.ts'
+import {drape, loft, ribbon, tube, type Hem} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
 // A botanical print come to life: white ironwork on blue, layered deep greens, terracotta, thin green ink.
@@ -15,6 +16,7 @@ const SOIL = '#4b3427'
 const TEAK = '#a9713e'
 const BRASS = '#d9a441'
 const PINK = '#ee5f7d'
+const WET = '#eefbdc'
 
 // The house: a barrel vault on low brick walls.
 const HALF = 4.4
@@ -28,39 +30,86 @@ const RIB = 2.78
 type Outline = (t: number, i: number) => number
 const oval: Outline = t => Math.sin(PI * Math.min(1, t * 0.92 + 0.06)) ** 0.7
 const sword: Outline = t => Math.min(1, t * 6 + 0.25) * (1 - t) ** 0.6
-// Wind and age split a banana leaf along its veins.
-const torn: Outline = (t, i) => Math.sin(PI * (t * 0.94 + 0.04)) ** 0.45 * (i % 5 === 3 ? 0.62 : 1)
+// Wind and age split a banana leaf along its veins: a few narrow slits, each of its own depth.
+const SLITS = [0.24, 0.41, 0.52, 0.7, 0.83]
+const torn: Outline = (t, i) => Math.sin(PI * (t * 0.94 + 0.04)) ** 0.45 * (i % 3 === 2 && i < 15 ? [0.72, 0.5, 0.8, 0.58, 0.7][(i - 2) / 3] : 1)
+/** Where the rows of a torn leaf lie: a slit takes three rows close together. */
+const tornAt = (i: number) => (i === 0 ? 0 : i > 15 ? 1 : SLITS[Math.floor((i - 1) / 3)] + (((i - 1) % 3) - 1) * 0.016)
 const feathered: Outline = (t, i) => (1 - t) ** 0.75 * Math.min(1, t * 5 + 0.3) * (i % 2 ? 1 : 0.4)
+
+type Blade = {edge?: number; at?: (i: number) => number}
+
+/** The line a leaf grows along: how far along it each row is, where, and which way it heads there. */
+const spineOf = (long: number, up: number, bend: number, steps: number, at: (i: number) => number) => {
+  let [y, z] = [0, 0]
+  return Array.from({length: steps + 1}, (_, i) => {
+    const t = at(i)
+    const a = up - bend * t ** 1.2
+    const row = {t, y, z, sin: Math.sin(a), cos: Math.cos(a)}
+    const step = i < steps ? (at(i + 1) - t) * long : 0
+    y += row.sin * step
+    z += row.cos * step
+    return row
+  })
+}
 
 /**
  * A leaf growing from 0,0,0 along +z. It leaves at `up` above level and bends down by `bend` on the way.
  * It is folded along its rib, so its two halves catch the light differently and band cleanly.
+ *
+ * A broad leaf needs a real edge, `edge` thick. Ink is drawn slightly nearer than it is, so on a blade that
+ * thins out to nothing it comes through and covers a wide strip along the margin.
  */
-const leaf = (long: number, wide: number, up: number, bend: number, outline: Outline = oval, steps = 8, fold = 0.35): THREE.BufferGeometry => {
-  const rows: Vec[][] = []
-  let [y, z] = [0, 0]
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    const a = up - bend * t ** 1.2
-    const [sin, cos] = [Math.sin(a), Math.cos(a)]
+const leaf = (long: number, wide: number, up: number, bend: number, outline: Outline = oval, steps = 8, fold = 0.35, o: Blade = {}): THREE.BufferGeometry => {
+  const {edge = 0, at = (i: number) => i / steps} = o
+  const rows = spineOf(long, up, bend, steps, at).map(({t, y, z, sin, cos}, i): Vec[] => {
     // Never quite a point, so that every corner still knows which way it faces.
     const w = Math.max(0.002, outline(t, i) * wide)
     const lift = fold * w
     const thick = 0.003
-    rows.push([[-w, y + cos * lift, z - sin * lift], [0, y + cos * thick, z - sin * thick], [w, y + cos * lift, z - sin * lift], [0, y - cos * thick, z + sin * thick]])
-    y += (sin * long) / steps
-    z += (cos * long) / steps
-  }
+    const low = lift - edge
+    const under = Math.max(thick, edge - thick)
+    return [[-w, y + cos * lift, z - sin * lift], [0, y + cos * thick, z - sin * thick], [w, y + cos * lift, z - sin * lift], [w, y + cos * low, z - sin * low], [0, y - cos * under, z + sin * under], [-w, y + cos * low, z - sin * low]]
+  })
   const positions: number[] = []
   const index: number[] = []
-  // Four strips with corners of their own: two halves above and two below.
-  for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0]]) {
+  // Strips with corners of their own: two halves above, two below, and the edges if there are any.
+  for (const [a, b] of edge ? [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]] : [[0, 1], [1, 2], [3, 4], [4, 5]]) {
     const start = positions.length / 3
     for (const row of rows) positions.push(...row[a], ...row[b])
     for (let i = 0; i < steps; i++) {
-      const at = start + i * 2
-      index.push(at, at + 2, at + 1, at + 1, at + 2, at + 3)
+      const n = start + i * 2
+      index.push(n, n + 2, n + 1, n + 1, n + 2, n + 3)
     }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(index)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** A wet gleam on the upper side of such a leaf: a slim streak halfway out to one `side`, from `from` to `to` along it. */
+const gleam = (long: number, wide: number, up: number, bend: number, steps: number, fold: number, side: number, from: number, to: number, at = (i: number) => i / steps): THREE.BufferGeometry => {
+  const rows = spineOf(long, up, bend, steps, at)
+  const positions: number[] = []
+  const index: number[] = []
+  const count = 12
+  for (let i = 0; i <= count; i++) {
+    const t = from + ((to - from) * i) / count
+    // The leaf is flat between its rows, so follow it there.
+    const n = Math.min(steps - 1, Math.max(0, rows.findIndex(row => row.t > t) - 1))
+    const [a, b] = [rows[n], rows[n + 1]]
+    const mix = (t - a.t) / (b.t - a.t)
+    const on = (key: 'y' | 'z' | 'sin' | 'cos') => a[key] + (b[key] - a[key]) * mix
+    const half = 0.09 * Math.sin(PI * (0.04 + (0.92 * i) / count)) ** 0.7
+    for (const across of [0.45 - half, 0.45 + half]) {
+      const w = across * wide
+      const lift = fold * w + 0.004
+      positions.push(side * w, on('y') + on('cos') * lift, on('z') - on('sin') * lift)
+    }
+    const at0 = i * 2
+    if (i < count) index.push(...(side > 0 ? [at0, at0 + 2, at0 + 1, at0 + 1, at0 + 2, at0 + 3] : [at0, at0 + 1, at0 + 2, at0 + 1, at0 + 3, at0 + 2]))
   }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -82,16 +131,20 @@ const nest = (k: Kit, x: number, y: number, z: number, parent: THREE.Object3D = 
 const lively = (k: Kit, c: Col, power = 0.16) => k.mat(c, {emissive: c, power})
 const green = (k: Kit, i: number) => lively(k, GREENS[i % 4])
 
+/** The narrow leaves at the far end are thinner than their ink would be, so they go without. */
+const inked = (z: number) => z > -6
+
 // --- Plants ----------------------------------------------------------------
 
-const banana = (k: Kit, x: number, y: number, z: number, h: number, count = 8, turn = 0, size = 1) => {
+const banana = (k: Kit, x: number, y: number, z: number, h: number, count = 8, turn = 0, size = 1, wet = false) => {
   k.add(tube([[0, 0, 0], [0.03, h * 0.5, 0], [0, h, 0]], [0.12, 0.095, 0.06], 10), '#8f9a4a', x, y, z)
   for (let i = 0; i < 3; i++) k.add(leaf(h * 0.5, 0.09, 1.45, 0.25, sword, 5), '#a9834a', x, y + 0.02, z, {ry: turn + i * 2.1, line: 0.6})
   for (let i = 0; i < count; i++) {
     const yaw = turn + i * 2.4
     const long = (1.25 + k.rand() * 0.5) * size
     const [up, bend] = [1.35 - i * 0.075, 1.2 + i * 0.12]
-    k.add(leaf(long, 0.23 * size, up, bend, torn, 15, 0.3), green(k, i % 3 === 0 ? 1 : i % 3 === 1 ? 2 : 0), x, y + h * 0.94, z, {ry: yaw, line: 0.8})
+    k.add(leaf(long, 0.23 * size, up, bend, torn, 16, 0.3, {edge: 0.012, at: tornAt}), green(k, i % 3 === 0 ? 1 : i % 3 === 1 ? 2 : 0), x, y + h * 0.94, z, {ry: yaw, line: 0.5})
+    if (wet) for (const [side, from, to] of [[1, 0.25, 0.5], [-1, 0.54, 0.66]]) k.add(gleam(long, 0.23 * size, up, bend, 16, 0.3, side, from, to, tornAt), WET, x, y + h * 0.94, z, {ry: yaw, outline: false, cast: false})
     // The pale rib down the middle.
     k.add(leaf(long * 0.95, 0.014, up, bend, sword, 12, -0.6), GREENS[3], x + Math.sin(yaw) * -0.004, y + h * 0.94 + 0.008, z + Math.cos(yaw) * -0.004, {ry: yaw, outline: false, cast: false})
   }
@@ -132,7 +185,7 @@ const featherPalm = (k: Kit, x: number, y: number, z: number, h: number, count =
       spine.push([0, ay, az])
       if (n < 2) continue
       const span = Math.sin(PI * (0.12 + (n / 11) * 0.76)) * 0.42 * size
-      for (const side of [-1, 1]) k.add(leaf(span, 0.027 * size, a * 0.35 + 0.1, 0.9, sword, 3, 0.3), green(k, i + 1), 0, ay, az, {parent: g, ry: side * 1.05, line: 0.45})
+      for (const side of [-1, 1]) k.add(leaf(span, 0.027 * size, a * 0.35 + 0.1, 0.9, sword, 3, 0.3), green(k, i + 1), 0, ay, az, {parent: g, ry: side * 1.05, line: 0.45, outline: inked(z)})
     }
     k.add(tube(spine.filter((_, n) => n % 2 === 0 || n === 11), [0.014, 0.013, 0.012, 0.011, 0.009, 0.007, 0.005], 6, 2), GREENS[3], 0, 0, 0, {parent: g, line: 0.4})
   }
@@ -141,7 +194,7 @@ const featherPalm = (k: Kit, x: number, y: number, z: number, h: number, count =
 const fern = (k: Kit, x: number, y: number, z: number, s: number, count = 10, tone = 2) => {
   for (let i = 0; i < count; i++) {
     const [up, bend] = i % 2 ? [1.25, 1.7] : [0.85, 1.5]
-    k.add(leaf(s * (0.8 + k.rand() * 0.4), s * 0.13, up, bend, feathered, 16, 0.2), green(k, tone + (i % 3 === 0 ? 1 : 0)), x, y, z, {ry: (i / count) * PI * 2 + k.rand() * 0.4, line: 0.55})
+    k.add(leaf(s * (0.8 + k.rand() * 0.4), s * 0.13, up, bend, feathered, 16, 0.2), green(k, tone + (i % 3 === 0 ? 1 : 0)), x, y, z, {ry: (i / count) * PI * 2 + k.rand() * 0.4, line: 0.55, outline: inked(z)})
   }
 }
 
@@ -182,7 +235,7 @@ const flower = (k: Kit, x: number, y: number, z: number, s: number, c: Col, ry: 
   for (let i = 0; i < 5; i++) {
     const petal = nest(k, 0, 0, 0, g)
     petal.rotation.set(0, 0, (i / 5) * PI * 2, 'ZXY')
-    k.add(leaf(s, s * 0.42, 0.5, 0.9, oval, 4, 0.15), lively(k, c, 0.25), 0, 0, 0, {parent: petal, rx: -PI / 2 + 0.1, ry: 0, line: 0.35, cast: false})
+    k.add(leaf(s, s * 0.42, 0.5, 0.9, oval, 4, 0.15, {edge: s < 0.06 ? 0.0035 : 0}), lively(k, c, 0.25), 0, 0, 0, {parent: petal, rx: -PI / 2 + 0.1, ry: 0, line: 0.35, cast: false})
   }
   k.add(new THREE.SphereGeometry(s * 0.26, 10, 8), '#ffc93d', 0, 0, s * 0.25, {parent: g, line: 0.3, cast: false})
 }
@@ -201,7 +254,7 @@ const pot = (k: Kit, x: number, y: number, z: number, s: number, parent?: THREE.
 
 const seedling = (k: Kit, x: number, y: number, z: number, s: number, parent?: THREE.Object3D, tone = 2) => {
   k.cyl(0.006 * s, 0.008 * s, 0.14 * s, GREENS[2], x, y + 0.07 * s, z, {parent, seg: 6, line: 0.3})
-  for (let i = 0; i < 5; i++) k.add(leaf(0.15 * s, 0.042 * s, 0.9 - (i % 2) * 0.4, 1, oval, 5), green(k, tone + (i % 2)), x, y + (0.07 + i * 0.018) * s, z, {parent, ry: i * 2.4, line: 0.4})
+  for (let i = 0; i < 5; i++) k.add(leaf(0.15 * s, 0.042 * s, 0.9 - (i % 2) * 0.4, 1, oval, 8, 0.35, {edge: 0.004 * s}), green(k, tone + (i % 2)), x, y + (0.07 + i * 0.018) * s, z, {parent, ry: i * 2.4, line: 0.4})
 }
 
 // --- The house -------------------------------------------------------------
@@ -215,6 +268,8 @@ const house = (k: Kit) => {
   for (let i = 0; RIB - i * BAY > END + 0.5; i++) {
     const z = RIB - i * BAY
     k.add(new THREE.TorusGeometry(HALF, 0.075, 8, 48, PI), IRON, 0, SPRING, z)
+    // Each rib carries a broad flange on its far side. Behind the dealer it throws a clear band of shade across the sunlit path.
+    k.add(new THREE.TorusGeometry(HALF + 0.05, 0.045, 6, 48, PI), IRON, 0, SPRING, z - 0.13, {line: 0.7, cast: i > 1}).scale.z = 4
     for (const side of [-1, 1]) {
       k.rbox(0.2, 0.16, 0.24, IRON, side * HALF, SPRING + 0.08, z, {line: 0.7})
       // A scrolled bracket on each foot of a rib.
@@ -277,6 +332,10 @@ const house = (k: Kit) => {
   for (const side of [-1, 1]) {
     k.box(3.1, 0.82, 0.24, BRICK, side * 2.85, 0.41, z, {line: 0.7})
     k.rbox(3.1, 0.09, 0.34, STONE, side * 2.85, 0.86, z, {line: 0.7})
+    // The same courses as the side walls, on the face towards the table.
+    const course = {outline: false, cast: false}
+    for (let row = 0; row < 5; row++) k.box(3.1, 0.012, 0.25, MORTAR, side * 2.85, 0.17 + row * 0.13, z, course)
+    for (let i = 0; i < 9; i++) for (let row = 0; row < 6; row++) k.box(0.012, 0.12, 0.25, MORTAR, side * (1.5 + i * 0.32 + (row % 2) * 0.16), 0.11 + row * 0.13, z, course)
     // Double doors with a kicking panel.
     for (const x of [0.08, 0.64, 1.2]) bar(side * x, 0, side * x, middle, x > 1 ? 0.12 : 0.05)
     k.box(1.1, 0.7, 0.06, '#4f9a7a', side * 0.64, 0.36, z, {line: 0.6, cast: false})
@@ -334,7 +393,12 @@ const floor = (k: Kit) => {
     const petal = i % 3 === 0
     k.add(leaf(petal ? 0.06 : 0.13, petal ? 0.024 : 0.036, 0.2, 0.4, oval, 4), petal ? PINK : i % 3 === 1 ? '#c79a3f' : GREENS[2], x, 0.02, z, {ry: k.rand() * 6, line: 0.35, cast: false})
     const joint = 2.8 - Math.round(k.rand() * 14) * 0.6
-    k.add(new THREE.SphereGeometry(1, 8, 4), '#7f9f4c', (k.rand() - 0.5) * 3.6, 0.012, joint, {outline: false, cast: false}).scale.set(0.05 + k.rand() * 0.12, 0.01, 0.009)
+    const [mx, spread] = [(k.rand() - 0.5) * 3.6, 0.02 + k.rand() * 0.03]
+    // A few small tufts of different sizes, straggling along the joint.
+    for (let n = 0; n < 5; n++) {
+      const s = 0.008 + ((n * 7 + i) % 5) * 0.0035
+      k.add(new THREE.SphereGeometry(1, 7, 4), n % 2 ? '#8fae55' : '#6f9145', mx + (n - 2) * spread, 0.012, joint + ((n * 3 + i) % 4 - 1.5) * 0.005, {ry: n, outline: false, cast: false}).scale.set(s * 1.5, s * 0.7, s)
+    }
   }
   // Iron gratings over the heating pipes, along both beds.
   for (const side of [-1, 1]) {
@@ -360,11 +424,11 @@ const planting = (k: Kit) => {
   const top = 0.44
 
   // Tall things stand back from the path so that the glass still shows between them.
-  banana(k, -3.45, top, -2.75, 1.5, 9, 0.6)
+  banana(k, -3.55, top, -3.05, 1.5, 9, 0.6, 1, true)
   featherPalm(k, -3.3, top, -4.9, 1.7, 8, 0.4, 1.15)
   banana(k, -3.4, top, -7.1, 1.9, 8, 1.4, 1.15)
   fanPalm(k, 3.5, top, -2.85, 0.72, 11, 0.2, 1.05)
-  banana(k, 3.4, top, -5.2, 1.75, 9, 2, 1.1)
+  banana(k, 3.4, top, -5.2, 1.75, 9, 2, 1.1, true)
   featherPalm(k, 3.3, top, -7.2, 2, 8, 1, 1.2)
   monstera(k, -3, top, -3.85, 0.62, 8, 0.7)
   monstera(k, 3, top, -4.05, 0.6, 8, -0.7)
@@ -569,13 +633,42 @@ const butterfly = (k: Kit, s: number, c: Col, parent: THREE.Object3D, beat: (tim
 
 // --- The table and the dealer ----------------------------------------------
 
-/** The front of the dealer's body, for the apron to lie on. */
-const CHEST: Ring[] = [[0.4, 0.2, 0.135], [0.75, 0.188, 0.126], [0.95, 0.196, 0.13], [1.15, 0.236, 0.15, 0.006], [1.28, 0.25, 0.142, 0.002], [1.37, 0.198, 0.112, -0.004], [1.42, 0.12, 0.088, -0.004], [1.46, 0.074, 0.07]]
+/** Dark hair, combed back from a parting under the wreath and wound into a knot on top. */
+const pinnedHair = (k: Kit, head: THREE.Object3D) => {
+  const [dark, light] = [k.def.dealer.hair, '#6b4640']
+  const face = faceOf()
+  const o = {parent: head, cast: false}
+  const out = (at: THREE.Vector3) => at.clone().setY(at.y * 0.5).normalize()
+  for (const side of [-1, 1]) {
+    // Two waves over the brow and back above the ear, with one lighter strand riding on them.
+    const wave = (points: [number, number][], widths: number[], c: Col, lift: number, line: number) =>
+      k.add(ribbon(points.map(([x, y]): Vec => [side * x, y, face(x, y) + lift]), widths, out, {thick: 0.007, round: true}), c, 0, 0, 0, {...o, line, outline: line > 0})
+    wave([[0.012 - side * 0.03, 0.125], [0.06, 0.112], [0.11, 0.082], [0.148, 0.04]], [0.014, 0.022, 0.024, 0.008], dark, 0.012, 0.45)
+    wave([[0.05, 0.106], [0.095, 0.083], [0.128, 0.054]], [0.002, 0.0045, 0.002], light, 0.0195, 0)
+    // A loose lock in front of each ear, tapering to a wisp.
+    k.add(tube([[side * 0.147, 0.06, 0.066], [side * 0.156, 0.005, 0.074], [side * 0.149, -0.045, 0.084], [side * 0.134, -0.082, 0.092]], [0.013, 0.0135, 0.0095, 0.0025], 10, 5), dark, 0, 0, 0, {...o, line: 0.4})
+  }
+  // The knot: a round bun with strands wrapped over it, held by a pencil.
+  const bun = nest(k, -0.012, 0.236, -0.03, head)
+  bun.rotation.z = 0.12
+  const b = {parent: bun, cast: false}
+  k.ball(1, dark, 0, 0, 0, {parent: bun, line: 0.7}).scale.set(0.074, 0.062, 0.07)
+  for (const [turn, c, wide] of [[-0.62, light, 0.0028], [-0.1, light, 0.0042], [0.5, light, 0.0028]] as const) {
+    // Each strand runs over the ball from low on one side to high on the other.
+    const strand = [-0.9, -0.45, 0, 0.45, 0.9].map((a): Vec => {
+      const up = turn + a * 0.35
+      return [Math.sin(a) * Math.cos(up) * 0.0755, Math.sin(up) * 0.0635, Math.cos(a) * Math.cos(up) * 0.0715]
+    })
+    k.add(tube(strand, [0.0006, wide * 0.8, wide, wide * 0.8, 0.0006], 6, 3), c, 0, 0, 0, {...b, outline: false})
+  }
+  k.limb([-0.112, 0.052, 0.02], [0.1, -0.02, 0], 0.0062, '#f0b33a', {...b, line: 0.4})
+  k.limb([-0.123, 0.0558, 0.021], [-0.115, 0.053, 0.0203], 0.0066, PINK, {...b, line: 0.4})
+}
 
 const gardener = (k: Kit) => {
   const {body, head} = k.dealer!
   k.batch(() => {
-    const front = frontOf(CHEST, 2.5)
+    const front = chestOf(k.def.dealer)
     const o = {parent: body, cast: false, line: 0.5}
     const lay = (hems: Hem[], c: Col, lift: number, thick = 0.012) => k.add(drape(front, hems, lift, thick), c, 0, 0, 0, o)
     const canvas = '#e3c283'
@@ -584,17 +677,22 @@ const gardener = (k: Kit) => {
     lay([[1.212, -0.112, 0.112], [1.24, -0.112, 0.112]], '#c79d57', 0.036)
     for (const s of [-1, 1]) {
       const strap = (inner: number, outer: number): [number, number] => (s > 0 ? [inner, outer] : [-outer, -inner])
-      lay([[1.2, ...strap(0.056, 0.1)], [1.3, ...strap(0.05, 0.11)], [1.395, ...strap(0.055, 0.1)]], '#8a4f2c', 0.038)
-      k.rbox(0.042, 0.034, 0.012, BRASS, s * 0.086, 1.226, front(0.086, 1.226) + 0.044, {...o, line: 0.35})
+      lay([[1.215, ...strap(0.056, 0.1)], [1.3, ...strap(0.05, 0.11)], [1.395, ...strap(0.055, 0.1)]], '#8a4f2c', 0.038)
+      k.rbox(0.056, 0.036, 0.012, BRASS, s * 0.078, 1.222, front(0.078, 1.222) + 0.045, {...o, line: 0.35})
     }
-    // Secateurs and a sprig sticking out of the pocket.
-    const z = front(0, 1.1) + 0.045
-    for (const s of [-1, 1]) k.limb([-0.05, 1.08, z], [-0.05 + s * 0.02, 1.165, z + 0.004], 0.009, '#d8432f', {...o, line: 0.35})
-    for (let i = 0; i < 4; i++) k.add(leaf(0.1, 0.022, 1.3, 0.5, oval, 4), green(k, 2 + (i % 2)), 0.035 + i * 0.012, 1.09, z, {...o, ry: (i - 1.5) * 1.1, line: 0.35})
+    // Secateurs and a sprig sticking out of the pocket, short enough to stay clear of the scarf.
+    const z = front(0, 1.1) + 0.038
+    for (const s of [-1, 1]) k.add(tube([[-0.05 + s * 0.004, 1.085, z], [-0.05 + s * 0.02, 1.115, z + 0.002], [-0.05 + s * 0.021, 1.145, z + 0.004], [-0.05 + s * 0.014, 1.168, z + 0.004]], [0.007, 0.0085, 0.008, 0.007], 8, 3), '#d8432f', 0, 0, 0, {...o, line: 0.35})
+    for (const [i, tone] of [[-1, 1], [1, 1], [0, 2]]) k.add(leaf(0.088 - Math.abs(i) * 0.012, 0.0165, 1.45, 0.2, oval, 6, 0.3, {edge: 0.003}), green(k, tone), 0.022 + i * 0.012, 1.08, z - Math.abs(i) * 0.005, {...o, rz: -i * 0.42, line: 0.35})
     lay([[0.97, -0.1, 0.1], [1.105, -0.1, 0.1]], '#d3ad68', 0.05, 0.016)
     lay([[1.088, -0.1, 0.1], [1.11, -0.1, 0.1]], '#a9813f', 0.053, 0.016)
+    // A seed packet in the breast pocket: a coloured picture, a pale label, and the pocket's edge across its foot.
+    lay([[1.165, 0.17, 0.212], [1.232, 0.174, 0.214]], '#f4ecd2', 0.016, 0.005)
+    lay([[1.2, 0.1755, 0.21], [1.226, 0.177, 0.2105]], '#f0b33a', 0.022, 0.003)
+    lay([[1.15, 0.162, 0.216], [1.176, 0.163, 0.217]], '#234a6b', 0.023, 0.004)
   }, body)
   k.batch(() => {
+    pinnedHair(k, head)
     // Round brass spectacles.
     const o = {parent: head, cast: false, line: 0.25}
     for (const s of [-1, 1]) {
@@ -623,14 +721,8 @@ const dressTable = (k: Kit) => {
       k.add(tube(bow, bow.map(() => 0.015), 8, 3), IRON, 0, 0, 0, {...o, line: 0.5, cast: false})
       k.add(new THREE.TorusGeometry(0.06, 0.012, 8, 24), IRON, s * 0.985, 0.525, z, {...o, line: 0.5, cast: false})
     }
-    // A slatted shelf across the stretchers, with a row of potted cuttings.
+    // A slatted shelf across the stretchers. The frame hides whatever stands on it, so it stays clear.
     for (let i = 0; i < 7; i++) k.rbox(2.26, 0.024, 0.115, i % 2 ? '#d39a5c' : '#b5793f', 0, 0.25, 0.2 - i * 0.165, {...o, line: 0.5})
-    for (let i = 0; i < 6; i++) {
-      const [x, z] = [-0.85 + i * 0.34, 0.12 - (i % 2) * 0.22]
-      pot(k, x, 0.262, z, 0.95, table)
-      if (i % 2) seedling(k, x, 0.43, z, 1.2, table, 2)
-      else for (let n = 0; n < 9; n++) k.add(leaf(0.2, 0.03, 1.1, 1.4, feathered, 9), green(k, 2 + (n % 2)), x, 0.43, z, {...o, ry: n * 0.7, line: 0.4})
-    }
     // Grain in the teak along the player's side.
     for (let i = 0; i < 34; i++) {
       // The rail is rounded, so find its height at this distance from the edge.
@@ -640,8 +732,11 @@ const dressTable = (k: Kit) => {
     }
     // On the top: a seedling in its pot, a brass mister, plant labels and a fallen petal or two.
     const top = 0.803
+    for (const [r, x, z] of [[0.054, 1.0, 0.02], [0.05, 0.86, 0.19], [0.12, -1.06, -0.24]]) k.foot(r, x, 0.8, z, {parent: table, line: 0.5})
     pot(k, 1.0, top, 0.02, 0.72, table)
     seedling(k, 1.0, top + 0.13, 0.02, 1.15, table, 2)
+    // It has just been sprayed.
+    for (const i of [1, 2, 3, 4]) k.add(gleam(0.15 * 1.15, 0.042 * 1.15, 0.9 - (i % 2) * 0.4, 1, 8, 0.35, i % 2 ? -1 : 1, 0.3, 0.62), WET, 1.0, top + 0.13 + (0.07 + i * 0.018) * 1.15, 0.02, {...o, ry: i * 2.4, outline: false, cast: false})
     k.cyl(0.044, 0.05, 0.1, BRASS, 0.86, top + 0.05, 0.19, {...o, seg: 20, line: 0.5})
     k.cyl(0.02, 0.044, 0.03, BRASS, 0.86, top + 0.115, 0.19, {...o, seg: 20, line: 0.5})
     k.cyl(0.016, 0.016, 0.045, '#a8762a', 0.86, top + 0.15, 0.19, {...o, seg: 14, line: 0.4})
@@ -656,12 +751,27 @@ const dressTable = (k: Kit) => {
     for (let i = 0; i < 4; i++) k.add(leaf(0.09, 0.02, 0.9, 1.2, oval, 4), green(k, 1 + (i % 2)), -1.06, top + 0.045, -0.24, {...o, ry: i * 1.6 + 0.4, line: 0.35})
     flower(k, -1.045, top + 0.195, -0.21, 0.034, '#fff3df', 0.5, 0.1, table)
     flower(k, -1.075, top + 0.145, -0.225, 0.03, PINK, 0.3, 0.1, table)
-    k.ball(0.014, BRASS, -1.06, top + 0.283, -0.24, {...o, line: 0.4})
+    k.cyl(0.009, 0.013, 0.014, BRASS, -1.06, top + 0.275, -0.24, {...o, seg: 14, line: 0.35})
+    k.ball(0.0135, BRASS, -1.06, top + 0.291, -0.24, {...o, line: 0.4})
   }, table)
-  // The jar itself: a clear bell, with a gleam down its side.
-  const bell = [[0.1, 0.024], [0.1, 0.17], [0.088, 0.22], [0.055, 0.258], [0.004, 0.27]].map(([r, y]) => new THREE.Vector2(r, y))
-  k.add(new THREE.LatheGeometry(bell, 28), k.mat('#dff6f4', {opacity: 0.22}), -1.06, 0.803, -0.24, {parent: table, cast: false})
-  k.add(tube([[-0.075, 0.05, 0.07], [-0.075, 0.17, 0.07], [-0.05, 0.225, 0.06]], [0.002, 0.0035, 0.0015], 6), k.glow('#ffffff', 1), -1.06, 0.803, -0.24, {parent: table, outline: false, cast: false})
+  // The jar itself: clear glass, so it is drawn by its lines. The seat never moves, so its outline can be a wire that faces the seat.
+  const at: Vec = [-1.06, 0.803, -0.24]
+  const profile = new THREE.CatmullRomCurve3([[0.1, 0.028], [0.1, 0.1], [0.099, 0.165], [0.086, 0.215], [0.054, 0.252], [0.006, 0.268]].map(([r, y]) => new THREE.Vector3(r, y, 0))).getPoints(20)
+  k.add(new THREE.LatheGeometry(profile.map(({x, y}) => new THREE.Vector2(x, y)), 32), k.mat('#dff6f4', {opacity: 0.1}), ...at, {parent: table, cast: false})
+  k.batch(() => {
+    const glass = nest(k, ...at, table)
+    glass.rotation.y = 0.5
+    const o = {parent: glass, outline: false, cast: false, receive: false}
+    const ink = k.glow(k.def.outline[0], 1)
+    const wire = (points: Vec[], r: number, c: Col | THREE.Material) => k.add(tube(points, points.map((_, i) => (i && i < points.length - 1 ? r : r * 0.4)), 6, 2), c, 0, 0, 0, o)
+    for (const s of [-1, 1]) wire(profile.filter((_, i) => i % 2 === 0).map(({x, y}): Vec => [s * x, y, 0]), 0.0022, ink)
+    const white = k.glow('#f6fffb', 1)
+    k.add(new THREE.TorusGeometry(0.1, 0.0035, 6, 40), white, 0, 0.028, 0, {...o, rx: PI / 2})
+    // One long gleam down the lit side and a short one across from it.
+    const on = (turn: number, from: number, to: number) => profile.slice(from, to).map(({x, y}): Vec => [Math.sin(turn) * x * 1.01, y, Math.cos(turn) * x * 1.01])
+    wire(on(-0.95, 4, 16), 0.0036, white)
+    wire(on(1.05, 9, 14), 0.0026, white)
+  }, table)
 }
 
 /** A pressed fern, printed on the felt or on a card. */
@@ -698,11 +808,11 @@ export const glasshouseAtNoon: SceneDef = {
   mood: 'Bright, humid and green. Clean daylight through white ribs.',
   sky: ['#1f7fd0', '#7cc6ee', '#b9e2d8'],
   fog: ['#c4e6e4', 0.013],
-  hemi: ['#dff1ff', '#8fb878', 0.8],
-  key: {color: '#fff6dc', power: 2.4, pos: [3, 9, 4], area: 9},
+  hemi: ['#dff1ff', '#8fb878', 0.62],
+  key: {color: '#fff6dc', power: 2.8, pos: [3, 9, 4], area: 9},
   exposure: 1.22,
   bloom: [0.2, 0.4, 1.1],
-  floor: 0.36,
+  floor: 0.28,
   outline: ['#173a2c', 0.009],
   table: {
     shape: 'rect',
@@ -730,7 +840,9 @@ export const glasshouseAtNoon: SceneDef = {
   dealer: {
     head: 'human',
     hat: 'leaf',
-    hairStyle: 'bob',
+    // The scene pins it up itself: a shared bun leaves no room for the wreath.
+    hairStyle: 'short',
+    fringe: false,
     expression: 'warm',
     outfit: 'vest',
     neck: 'scarf',
@@ -738,8 +850,9 @@ export const glasshouseAtNoon: SceneDef = {
     cloth: '#2f5f86',
     shirt: '#f4ead0',
     accent: '#d0552f',
+    tie: '#86b84a',
     metal: BRASS,
-    hair: '#6e2f1c',
+    hair: '#3a2526',
     eye: '#2d6b45',
   },
   cardBack: '#1f6e52',

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
-import {loft, tube} from '../shapes.ts'
+import {chestOf} from '../dealer.ts'
+import {loft, ribbon, tube, type Ring} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
 /** The five tones of ink, from undiluted to barely there. */
@@ -238,7 +239,7 @@ const backdrop = () =>
     fibres(c, 4096, 1200, 2600, 1)
 
     // The one red sun, with the rim a loaded brush leaves.
-    const [sx, sy, r] = [X(0.31), Y(0.125), 0.135 * PX]
+    const [sx, sy, r] = [X(0.31), Y(0.106), 0.13 * PX]
     c.fillStyle = RED
     c.beginPath()
     for (let i = 0; i < 120; i++) {
@@ -379,8 +380,11 @@ const stone = (k: Kit, x: number, y: number, z: number, w: number, h: number, d:
 
 const gate = (k: Kit) => {
   const g = new THREE.Group()
-  g.position.set(-5.65, 0, -10.9)
+  // Small enough for its top beam to stay clear of the scene's title, and still standing in the water.
+  const size = 0.85
+  g.position.set(-5.65, WATER * (1 - size), -10.9)
   g.rotation.y = 0.3
+  g.scale.setScalar(size)
   k.root.add(g)
   const o = {parent: g, cast: false}
   /** A beam whose ends sweep up. */
@@ -416,12 +420,12 @@ const gate = (k: Kit) => {
   for (const x of [-0.75, 0, 0.75]) {
     for (let i = 0; i < 3; i++) k.box(0.11, 0.14, 0.02, '#f7f2e6', x + (i % 2 ? 0.05 : -0.02), 1.67 - i * 0.12 + Math.abs(x) * 0.09, 0.2, {...o, line: 0.45})
   }
-  for (const s of [-1, 1]) rings(k, -5.65 + s * 1.25, -10.9 - s * 0.39, 0.42, 0.5, 3, 0.05)
+  for (const s of [-1, 1]) rings(k, -5.65 + s * 1.25 * size, -10.9 - s * 0.39 * size, 0.38, 0.45, 3, 0.05)
   // Its reflection, in broken strokes.
   for (const s of [-1, 1]) {
     for (let i = 0; i < 5; i++) {
-      const [x, z] = [-5.65 + s * 1.25 + i * 0.13, -10.1 - s * 0.39 + i * 0.42]
-      const w = 0.32 - i * 0.03
+      const [x, z] = [-5.65 + s * 1.25 * size + i * 0.13, -10.2 - s * 0.39 * size + i * 0.42]
+      const w = 0.28 - i * 0.03
       ripple(k, [[x - w, WATER + 0.014, z], [x, WATER + 0.014, z + 0.03], [x + w, WATER + 0.014, z]], 0.1, i % 2 ? '#d58a7c' : '#c65a4e')
     }
   }
@@ -469,13 +473,44 @@ const plum = (k: Kit) => {
   rings(k, bx - 0.2, bz, 1.6, 0.95, 4, 0.045)
 }
 
-/** Living bamboo: jointed stems that bow a little, with leaves in two strengths of ink. */
-const grove = (k: Kit, stems: [x: number, z: number, h: number, tone: number][]) => {
-  const blade = new THREE.ConeGeometry(0.5, 1, 4, 1).rotateY(PI / 4).scale(1, 1, 0.16).translate(0, 0.5, 0)
-  for (const [x, z, h, tone] of stems) {
+/** A bamboo leaf one unit long, growing up from 0,0,0: widest before the middle, and bending over to +x. */
+const leafShape = () => {
+  const shape = loft([[0, 0.012, 0.012], [0.14, 0.042, 0.018], [0.36, 0.07, 0.02], [0.64, 0.052, 0.016], [0.86, 0.022, 0.01], [1, 0.002, 0.002]], {power: 2, seg: 5, steps: 1})
+  const {position} = shape.attributes
+  for (let i = 0; i < position.count; i++) position.setX(i, position.getX(i) + 0.17 * position.getY(i) ** 2)
+  shape.computeVertexNormals()
+  return shape
+}
+
+/** Living bamboo: jointed stems that bow a little, with leaves in two strengths of ink. A `wet` stem grows out of the water, not out of a rock. */
+const grove = (k: Kit, stems: [x: number, z: number, h: number, tone: number, wet?: boolean][]) => {
+  const blade = leafShape()
+  /** One leaf, its broad side to the seat as a painter would lay it. `turn` is its angle from hanging straight down, to the right. */
+  const leaf = (at: THREE.Vector3, turn: number, long: number, wide: number, c: Col) => {
+    const back = new THREE.Vector3(...EYE).sub(at).setY(0).normalize()
+    const right = new THREE.Vector3(0, 1, 0).cross(back)
+    const along = right.clone().multiplyScalar(Math.sin(turn)).addScaledVector(back, 0.3 * (k.rand() - 0.5))
+    along.y = -Math.cos(turn)
+    along.normalize()
+    const across = along.clone().cross(back).normalize()
+    // Its bend always follows its own weight.
+    if (across.y > 0) across.negate()
+    const mesh = k.add(blade, c, at.x, at.y, at.z, {outline: false, cast: false})
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, along, across.clone().cross(along)))
+    mesh.scale.set(long * wide, long, long)
+  }
+  for (const [x, z, h, tone, wet] of stems) {
     const [lx, lz] = [(k.rand() - 0.65) * 0.8, (k.rand() - 0.4) * 0.5]
     const at = (t: number): Vec => [x + lx * t * t, WATER + h * t, z + lz * t * t]
     const r = 0.036 + k.rand() * 0.018
+    if (wet) {
+      // A tuft of grass and a ripple of its own, so the stem has a foot.
+      for (let n = 0; n < 9; n++) {
+        const lean = (n / 8 - 0.5) * 2.1 + (k.rand() - 0.5) * 0.25
+        leaf(new THREE.Vector3(x + (n / 8 - 0.5) * 0.16, WATER - 0.02, z + 0.06 + k.rand() * 0.04), PI - lean, (0.3 + k.rand() * 0.22) * (1 - Math.abs(lean) * 0.22), 0.9, INK[n % 3 ? tone : tone + 1])
+      }
+      rings(k, x, z, 0.24, 0.17, 2, 0.028)
+    }
     const joints = Math.round(h / 0.46)
     for (let j = 0; j < joints; j++) {
       const [a, b] = [new THREE.Vector3(...at(j / joints)), new THREE.Vector3(...at((j + 1) / joints))]
@@ -486,20 +521,19 @@ const grove = (k: Kit, stems: [x: number, z: number, h: number, tone: number][])
       const ring = k.cyl(r * slim * 1.25, r * slim * 1.25, 0.03, INK[tone ? tone - 1 : 0], b.x, b.y, b.z, {seg: 9, cast: false, line: 0.4})
       for (const mesh of [piece, ring]) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up.clone().normalize())
       if (j < 2 || k.rand() < 0.15) continue
-      // A twig, and a hand of leaves drooping from its end.
+      // A twig, and a few loose leaves fanning from its tip, the middle ones longest.
       const way = k.rand() * PI * 2
       const reach = 0.16 + k.rand() * 0.26
       const tip = new THREE.Vector3(b.x + Math.cos(way) * reach, b.y + 0.1 + k.rand() * 0.1, b.z + Math.sin(way) * reach)
       k.limb([b.x, b.y, b.z], [tip.x, tip.y, tip.z], 0.007, INK[tone], {outline: false, cast: false})
-      const leaves = 6 + Math.floor(k.rand() * 3)
+      // Which side of the stem the twig is on, as the seat sees it.
+      const side = Math.sign((tip.x - b.x) * (EYE[2] - z) + (tip.z - b.z) * x) || 1
+      const leaves = 3 + Math.floor(k.rand() * 3)
+      const open = 1.3 + k.rand() * 0.8
       for (let n = 0; n < leaves; n++) {
-        const a = way + (n / (leaves - 1) - 0.5) * 2.2
-        // Each leaf hangs from its own place along the twig, or they would make a star.
-        const back = (n % 3) * 0.3
-        const leaf = k.add(blade, INK[(n + j) % 3 ? tone : tone + 1], tip.x + (b.x - tip.x) * back, tip.y + (b.y - tip.y) * back, tip.z + (b.z - tip.z) * back, {outline: false, cast: false})
-        const long = 0.26 + k.rand() * 0.24
-        leaf.scale.set(long * 0.24, long, long * 0.24)
-        leaf.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), -0.7 - k.rand() * 1.3, Math.sin(a)).normalize())
+        const t = n / (leaves - 1) - 0.5
+        const turn = side * (0.5 + t * open + (k.rand() - 0.5) * 0.35)
+        leaf(tip, turn, (0.34 + k.rand() * 0.26) * (1.15 - Math.abs(t) * 0.6), 0.85 + k.rand() * 0.4, INK[(n + j) % 3 ? tone : tone + 1])
       }
     }
   }
@@ -729,7 +763,10 @@ const desk = (k: Kit) => {
   const o = {parent: g}
   k.box(1.25, 0.05, 0.62, INK[0], 0, 0.52, 0, o)
   k.box(1.1, 0.07, 0.5, RED, 0, 0.46, 0, {...o, line: 0.6})
-  for (const x of [-0.5, 0.5]) for (const z of [-0.22, 0.22]) k.cyl(0.032, 0.045, 0.44, INK[0], x, 0.23, z, {...o, seg: 10, line: 0.8})
+  for (const x of [-0.5, 0.5]) for (const z of [-0.22, 0.22]) {
+    k.cyl(0.032, 0.045, 0.44, INK[0], x, 0.23, z, {...o, seg: 10, line: 0.8})
+    k.foot(0.045, x, 0, z, {parent: g, line: 0.8})
+  }
   const map = painting(640, 420, c => {
     c.fillStyle = '#f7f2e6'
     c.fillRect(0, 0, 640, 420)
@@ -747,10 +784,40 @@ const desk = (k: Kit) => {
   for (const [x, z, tip] of [[0.43, -0.15, 0.24], [0.47, -0.12, -0.2], [0.455, -0.17, 0.03]]) {
     brush(k, 0.36, 0.016, b => (b.position.set(x - tip * 0.32, 0.95, z), (b.rotation.z = PI + tip)), g)
   }
-  for (const [x, y, z] of [[-0.3, 0.06, 0.02], [-0.18, 0.06, 0.05], [-0.24, 0.15, 0.03]]) {
-    k.cyl(0.05, 0.05, 0.62, '#e9e2d0', x, y + 0.01, z, {...o, rx: PI / 2, seg: 14, line: 0.6})
-    k.cyl(0.053, 0.053, 0.05, RED, x, y + 0.01, z, {...o, rx: PI / 2, seg: 14, outline: false})
-  }
+  // Finished sheets, rolled up and tied in one bundle on the floor.
+  const [thick, long, middle] = [0.055, 0.6, -0.24]
+  const end = k.mat('#ffffff', {
+    map: painting(128, 128, c => {
+      c.fillStyle = '#e9e2d0'
+      c.fillRect(0, 0, 128, 128)
+      c.strokeStyle = INK[1]
+      c.lineWidth = 6
+      c.beginPath()
+      for (let i = 0; i <= 90; i++) {
+        const a = (i / 90) * PI * 6.4
+        c.lineTo(64 + Math.cos(a) * (6 + a * 2.6), 64 + Math.sin(a) * (6 + a * 2.6))
+      }
+      c.stroke()
+    }),
+  })
+  const rolls: Dot[] = [[middle - thick, thick], [middle + thick, thick], [middle, thick * 2.73]]
+  rolls.forEach(([x, y], i) => {
+    const z = [0.02, 0.05, 0.03][i]
+    k.cyl(thick, thick, long, '#e9e2d0', x, y, z, {...o, rx: PI / 2, seg: 20, line: 0.55})
+    for (const s of [-1, 1]) k.add(new THREE.CircleGeometry(thick * 0.97, 20), end, x, y, z + s * (long / 2 + 0.002), {...o, ry: s > 0 ? 0 : PI, outline: false, cast: false})
+    if (i < 2) k.foot([thick, long], x, 0, z, {parent: g, line: 0.55})
+  })
+  // One red cord round all three, knotted on top.
+  const snug = thick + 0.005
+  const cord = [90, 30, -30, -90].map((deg): Dot => [deg, deg > 0 ? 2 : 1])
+  const loop: Vec[] = [...cord, ...cord.map(([deg, i]): Dot => [180 - deg, i === 1 ? 0 : 2]).reverse()].map(([deg, i]) => {
+    const a = (deg * PI) / 180
+    return [rolls[i][0] + Math.cos(a) * snug, rolls[i][1] + Math.sin(a) * snug, 0.13]
+  })
+  k.add(tube(loop, loop.map(() => 0.009), 8, 5), RED, 0, 0, 0, {...o, line: 0.35, cast: false})
+  const knot: Vec = [middle, thick * 3.73 + 0.012, 0.13]
+  k.ball(0.017, RED, ...knot, {...o, line: 0.35, cast: false})
+  for (const s of [-1, 1]) k.add(tube([knot, [knot[0] + s * 0.035, knot[1] + 0.012, 0.145], [knot[0] + s * 0.06, knot[1] - 0.022, 0.155]], [0.006, 0.009, 0.007], 8, 4), RED, 0, 0, 0, {...o, line: 0.35, cast: false})
 }
 
 /** A paper floor lamp. */
@@ -765,19 +832,52 @@ const lamp = (k: Kit, x: number, z: number) => {
 
 // --- The dealer and the table ------------------------------------------------------------
 
+/** Where the light of the red sun comes from, seen from the dealer: low, behind and to the player's right. */
+const SUNWARD = new THREE.Vector3(0.72, 0.2, -0.62).normalize()
+
+/**
+ * Edges a dark material in red on the sun's side: one flat tone with a crisp edge, as an artist would ink it.
+ * A lamp behind the dealer would spill on to the felt and the floor as well. Only what lies right of the
+ * dealer's chest gets it, because the body shades the rest.
+ * `from` is how squarely a surface must face the sun, 0 to 1.
+ */
+const sunlit = (material: THREE.Material, from = 0.38) => {
+  const cel = material.onBeforeCompile
+  material.onBeforeCompile = (shader, renderer) => {
+    cel.call(material, shader, renderer)
+    const last = 'vec3 outgoingLight = lit + totalEmissiveRadiance;'
+    if (!shader.fragmentShader.includes(last)) throw new Error('the toon shader has changed: no place for the red edge')
+    const [r, g, b] = new THREE.Color(RED).multiplyScalar(1.25).toArray().map(v => v.toFixed(4))
+    const [x, y, z] = SUNWARD.toArray().map(v => v.toFixed(4))
+    shader.fragmentShader = shader.fragmentShader.replace(last, `${last}
+	float sunFacing = dot( normalize( normal ), ( viewMatrix * vec4( ${x}, ${y}, ${z}, 0.0 ) ).xyz );
+	float sunEdge = clamp( fwidth( sunFacing ), 0.001, 0.05 );
+	float sunX = cameraPosition.x - dot( viewMatrix[ 0 ].xyz, vViewPosition );
+	outgoingLight = mix( outgoingLight, vec3( ${r}, ${g}, ${b} ), smoothstep( ${from.toFixed(2)} - sunEdge, ${from.toFixed(2)} + sunEdge, sunFacing ) * step( 0.17, sunX ) );`)
+  }
+  // Three shares a shader between materials whose patches read the same, and `from` does not show in the patch.
+  material.customProgramCacheKey = () => `sunlit ${from}`
+  return material
+}
+
 const costume = (k: Kit) => {
   const {body, head, arms} = k.dealer!
+  // Black that gives off nothing: a copy of its own, or everything inked in these tones would catch the sun.
+  // The hat's slope is shallow and never faces a low sun as squarely as the sleeve and the hair do.
+  const straw = sunlit(k.mat(INK[1], {emissive: '#000000'}), 0.24)
+  const hair = sunlit(k.mat(INK[0], {emissive: '#000000'}))
+  sunlit(k.mat(CLOTH))
   k.batch(() => {
     const o = {parent: head, cast: false}
     // A wide lacquered hat. It throws no shadow, or the mask would never see the light.
-    k.add(loft([[0.07, 0.37, 0.37], [0.082, 0.38, 0.38], [0.13, 0.262, 0.262], [0.188, 0.13, 0.13], [0.232, 0.016, 0.016]], {power: 2, seg: 44}), INK[1], 0, 0.012, 0, o)
+    k.add(loft([[0.07, 0.37, 0.37], [0.082, 0.38, 0.38], [0.13, 0.262, 0.262], [0.188, 0.13, 0.13], [0.232, 0.016, 0.016]], {power: 2, seg: 44}), straw, 0, 0.012, 0, o)
     for (const [y, r] of [[0.1, 0.342], [0.14, 0.245], [0.178, 0.158]]) k.add(new THREE.TorusGeometry(r, 0.005, 6, 44), INK[0], 0, y + 0.012, 0, {...o, rx: PI / 2, outline: false})
     k.ball(0.026, RED, 0, 0.256, 0, {...o, line: 0.5})
     k.cyl(0.366, 0.366, 0.012, RED, 0, 0.078, 0, {...o, seg: 44, outline: false})
     for (const s of [-1, 1]) {
       // Red cords tied under the chin, and long hair down to the chest.
       k.add(tube([[s * 0.165, 0.08, 0.06], [s * 0.158, -0.05, 0.085], [s * 0.1, -0.165, 0.1], [s * 0.012, -0.212, 0.115]], [0.0095, 0.0095, 0.0095, 0.0095], 8, 5), RED, 0, 0, 0, {...o, line: 0.35})
-      k.add(tube([[s * 0.15, 0.07, -0.02], [s * 0.19, -0.08, 0], [s * 0.185, -0.22, 0.05], [s * 0.172, -0.37, 0.125], [s * 0.15, -0.47, 0.13]], [0.03, 0.044, 0.042, 0.03, 0.006], 10, 5), INK[0], 0, 0, 0, {...o, line: 0.6})
+      k.add(tube([[s * 0.15, 0.07, -0.02], [s * 0.19, -0.08, 0], [s * 0.185, -0.22, 0.05], [s * 0.172, -0.37, 0.125], [s * 0.15, -0.47, 0.13]], [0.03, 0.044, 0.042, 0.03, 0.006], 10, 5), hair, 0, 0, 0, {...o, line: 0.6})
       k.add(tube([[s * 0.012, -0.215, 0.12], [s * 0.022, -0.27, 0.14], [s * 0.026, -0.32, 0.15]], [0.008, 0.012, 0.018], 8, 4), RED, 0, 0, 0, {...o, line: 0.35})
       k.cyl(0.03, 0.03, 0.022, RED, s * 0.178, -0.3, 0.092, {...o, rx: 0.5, seg: 12, line: 0.4})
     }
@@ -787,20 +887,45 @@ const costume = (k: Kit) => {
     const o = {parent: body, cast: false}
     // The great brush that painted this place, slung across the back.
     brush(k, 1.3, 0.036, b => (b.position.set(-0.66, 2.03, -0.2), (b.rotation.z = PI + 0.46)), body)
-    k.add(tube([[-0.3, 1.36, 0.02], [-0.1, 1.24, 0.17], [0.1, 1.08, 0.165], [0.2, 0.97, 0.12]], [0.011, 0.011, 0.011, 0.011], 8, 5), INK[4], 0, 0, 0, {...o, line: 0.4})
+    // Its strap comes over the shoulder, crosses the chest clear of the collar and goes round the ribs to the back.
+    const front = chestOf(k.def.dealer)
+    const chest = (x: number, y: number, lift: number): Vec => [x, y, front(x, y) + lift]
+    const strap: Vec[] = [[-0.325, 1.345, -0.18], [-0.262, 1.401, -0.045], [-0.225, 1.394, 0.035], [-0.19, 1.352, 0.09], chest(-0.15, 1.31, 0.016), chest(-0.07, 1.243, 0.026), chest(0.01, 1.18, 0.034), chest(0.1, 1.115, 0.024), chest(0.165, 1.073, 0.013), [0.216, 1.045, 0.035], [0.208, 1.03, -0.05], [0.13, 1.01, -0.125]]
+    const out = (at: THREE.Vector3) => new THREE.Vector3(at.x * 16, 60 * Math.min(1, Math.max(0, (at.y - 1.3) / 0.08)) * 0.15, at.z * 45).normalize()
+    k.add(ribbon(strap, strap.map(() => 0.0145), out, {thick: 0.0045, steps: 5}), INK[4], 0, 0, 0, {...o, line: 0.4})
     // A white crest on the breast.
     k.cyl(0.032, 0.032, 0.012, PAPER, 0.165, 1.245, 0.137, {...o, rx: PI / 2 - 0.1, ry: 0.2, seg: 20, line: 0.4})
     k.ball(0.017, RED, 0.166, 1.246, 0.142, {...o, outline: false})
   }, body)
   k.batch(() => {
     const o = {parent: arms}
-    // Hanging sleeves, edged in red, that rest on the felt, with a wrist coming out of the dark inside.
-    const ring = (r: number, long: number) => loft([[0, r * 0.83, r], [long, r * 0.83, r]], {power: 2.4, seg: 22}).rotateX(PI / 2)
+    // Hanging sleeves, edged in red, that rest on the felt. They are hollow: past the rim a dark wall runs
+    // back to a red under-sleeve, and the wrist comes out of that. The opening leans out at the top.
+    // The far end follows the arm inside it, so that the two run into each other without a step.
+    const cloth = (rings: Ring[], open = true) => {
+      const shape = loft(rings, {power: 2.4, seg: 28, steps: 1, open}).rotateX(PI / 2)
+      const {position} = shape.attributes
+      for (let i = 0; i < position.count; i++) {
+        const z = position.getZ(i)
+        position.setZ(i, z + position.getY(i) * 0.2 * Math.min(1, Math.max(0, z / 0.3)))
+      }
+      shape.computeVertexNormals()
+      return shape
+    }
     for (const s of [-1, 1]) {
-      const sleeve = loft([[0, 0.066, 0.066], [0.14, 0.075, 0.085], [0.3, 0.086, 0.104], [0.34, 0.086, 0.104]], {power: 2.4, seg: 22}).rotateX(PI / 2)
-      k.add(sleeve, CLOTH, s * 0.443, 0.918, 0.39, o)
-      k.add(ring(0.108, 0.026), RED, s * 0.443, 0.918, 0.734, {...o, line: 0.5, cast: false})
-      k.add(ring(0.09, 0.006), INK[0], s * 0.443, 0.918, 0.757, {...o, outline: false, cast: false})
+      const [x, y, z] = [s * 0.443, 0.919, 0.39]
+      k.add(cloth([[0, 0.062, 0.062, -0.047], [0.07, 0.069, 0.07, -0.03], [0.15, 0.079, 0.083, -0.015], [0.25, 0.091, 0.098, -0.002], [0.36, 0.097, 0.105]]), CLOTH, x, y, z, o)
+      k.add(cloth([[0.35, 0.098, 0.106], [0.352, 0.1, 0.108], [0.376, 0.1, 0.108], [0.38, 0.097, 0.105], [0.379, 0.09, 0.098], [0.374, 0.0885, 0.0965]]), RED, x, y, z, {...o, line: 0.5, cast: false})
+      // From the rim backwards, which turns the wall to face inwards. The end one is the dark at the bottom.
+      k.add(cloth([[0.376, 0.0895, 0.0975], [0.334, 0.086, 0.093]]), INK[1], x, y, z, {...o, outline: false, cast: false})
+      k.add(cloth([[0.33, 0.087, 0.094], [0.336, 0.087, 0.094]], false), INK[0], x, y, z, {...o, outline: false, cast: false})
+      const cuff = (points: Dot[], c: Col, line: number) => {
+        const ring = k.add(new THREE.LatheGeometry(points.map(([r, h]) => new THREE.Vector2(r, h)), 24), c, s * 0.4415, 0.899, 0.715, {...o, cast: false, outline: line > 0, line})
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -0.42, 1).normalize())
+      }
+      cuff([[0.05, 0], [0.052, 0.036], [0.051, 0.039], [0.046, 0.039], [0.045, 0.035]], DEEP_RED, 0.4)
+      cuff([[0.046, 0.034], [0, 0.034]], INK[0], 0)
+      // The glove runs on over the wrist and covers the seam where hand and forearm meet.
       k.add(tube([[s * 0.443, 0.888, 0.745], [s * 0.44, 0.866, 0.77], [s * 0.436, 0.838, 0.8]], [0.041, 0.037, 0.034], 12, 4), PAPER, 0, 0, 0, {...o, line: 0.45, cast: false})
     }
   }, arms)
@@ -813,6 +938,8 @@ const tableware = (k: Kit) => {
   k.box(0.105, 0.004, 0.15, INK[2], 0.68, 0.835, -0.03, {...o, ry: -0.25, outline: false, cast: false})
   k.cyl(0.043, 0.043, 0.004, INK[0], 0.682, 0.8375, -0.015, {...o, seg: 20, outline: false, cast: false})
   k.box(0.022, 0.02, 0.075, INK[0], 0.7, 0.848, -0.085, {...o, ry: 0.9})
+  k.foot([0.13, 0.18], 0.68, 0.8, -0.03, {parent: k.table!, line: 0.45, ry: -0.25})
+  k.foot([0.038, 0.038], 0.79, 0.8, 0.03, {parent: k.table!, line: 0.45, ry: 0.3})
   // The brush leans on the edge of the stone, its handle on the felt.
   const lie = new THREE.Vector3(-0.09, -0.03, 0.27).normalize()
   brush(k, 0.29, 0.0115, b => (b.position.set(0.655, 0.848, -0.02), b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lie)), k.table!)
@@ -871,7 +998,6 @@ export const inkWashStage: SceneDef = {
         return [Math.cos(a) * 610, -330 + Math.sin(a) * 545]
       })
       stroke(c, turn, 150, '#b2a894', 12, 0.6, [0.55, 0.35])
-      for (const [x, y, h, w, tone, leaf, seed] of [[-905, 20, 640, 30, '#8f897b', INK[1], 2], [-810, -30, 420, 20, INK[3], '#8f897b', 6], [930, -10, 470, 26, '#8f897b', INK[1], 9]] as [number, number, number, number, string, string, number][]) bamboo(c, x, y, h, w, tone, leaf, seed)
     },
   },
   dealer: {
@@ -913,9 +1039,9 @@ export const inkWashStage: SceneDef = {
       desk(k)
       lamp(k, 2.75, -2.75)
       grove(k, [
-        [5.0, -3.6, 5.6, 0], [5.5, -4.3, 5.2, 1], [4.5, -4.5, 5.9, 0], [5.9, -3.3, 5.4, 1], [6.6, -4.6, 5.8, 2], [5.3, -2.6, 5.5, 0],
-        [6.3, -0.7, 5.6, 0], [6.9, -1.4, 5.2, 1], [7.4, -0.3, 5.7, 2], [7.8, -2.4, 5.6, 2], [5.8, 0.4, 5.3, 0], [4.9, -5.9, 5.4, 2],
-        [-7.2, -1.2, 5.4, 1], [-7.9, -0.4, 5.7, 2], [-6.9, 0.3, 5.2, 0], [-8.4, -1.8, 5.5, 2],
+        [5.0, -3.6, 5.6, 0], [5.5, -4.1, 5.2, 1], [4.5, -4.5, 5.9, 0, true], [5.9, -3.4, 5.4, 1], [6.6, -4.6, 5.8, 2], [5.3, -2.6, 5.5, 0, true],
+        [6.3, -0.7, 5.6, 0], [6.9, -1.4, 5.2, 1, true], [7.3, -0.4, 5.7, 2], [7.8, -2.4, 5.6, 2, true], [5.8, 0.4, 5.3, 0, true], [5.25, -5.9, 5.4, 2, true],
+        [-7.2, -1.0, 5.4, 1], [-7.9, -0.4, 5.7, 2], [-6.9, 0.3, 5.2, 0, true], [-8.4, -1.8, 5.5, 2, true],
       ])
       stone(k, 5.2, -0.38, -3.7, 1.25, 0.42, 0.8, INK[1], {cast: false, line: 1.3})
       stone(k, 6.6, -0.4, -4.4, 0.8, 0.5, 0.6, INK[2], {cast: false})

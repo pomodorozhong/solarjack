@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import {sleeveOf} from '../dealer.ts'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
-import {loft, tube} from '../shapes.ts'
+import {frontOf, loft, tube, type Ring} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
 // The palette: black, slate and foam white, with lamp yellow kept for whatever gives or wears light.
@@ -253,11 +254,11 @@ const buildStorm = (k: Kit) => {
     surf.rotation.y = a
     k.root.add(surf)
     k.batch(() => {
-      // Wide at the foot and breaking into drops at the top.
+      // Wide and heavy at the foot, breaking into fine drops at the top.
       const foam = k.glow('#c3d3d6', 0.9)
-      for (let i = 0; i < 34; i++) {
-        const up = (i / 33) ** 1.3
-        const size = 0.55 * (1 - up) ** 1.2 + 0.09
+      for (let i = 0; i < 46; i++) {
+        const up = (i / 45) ** 1.3
+        const size = 0.6 * (1 - up) ** 2.6 + 0.045 + k.rand() * 0.04
         const lean = (k.rand() * 2 - 1) * (3.4 - up * 1.6)
         k.add(new THREE.IcosahedronGeometry(size, 1), foam, lean + up * -0.8, up * (4.6 - Math.abs(lean) * 0.7), k.rand() * 0.5, {parent: surf, cast: false, outline: true, line: 4})
       }
@@ -300,18 +301,18 @@ const buildStorm = (k: Kit) => {
   for (const side of [-1, 1]) k.particles(230, '#c4d4da', 1.15, [side * 13, 3.5, -1], [13, 15, 18], [-9, -15, 0], rain)
   k.particles(90, '#dbe6e8', 1.6, [0, 0.6, -15], [46, 3.2, 12], [-6, 0.5, 0], {sway: 0.6, opacity: 0.13, sprite: 'puff'})
 
-  // Lightning. Every strike comes down ahead and off to one side at once, so that wherever the
-  // player looks the storm is in view.
+  // Lightning. Every strike comes down in the clear sky beside the dealer and off to the other side at
+  // once, so that wherever the player looks the bolt is in view.
   const flash = new THREE.DirectionalLight('#cfe2ff', 0)
   k.root.add(flash)
-  const spots = [0.42, -0.8, 1.12, -1.2]
+  const spots = [0.25, -0.25, 1.3, -1.1]
   const bolts = spots.map(a => lightning(k, a, 53))
   let strike = -1
   let pair = [0, 2]
   k.tick(time => {
-    if (strike < 0) strike = time + 1
-    if (time > strike + 1.3) {
-      strike = time + 1.2 + k.rand() * 2.6
+    if (strike < 0) strike = time + 2
+    if (time > strike + 1.8) {
+      strike = time + 0.5 + k.rand() * 0.7
       pair = k.rand() < 0.5 ? [0, 3] : [1, 2]
       const [x, z] = round(53, spots[pair[0]])
       flash.position.set(x, 22, z)
@@ -320,11 +321,13 @@ const buildStorm = (k: Kit) => {
     // One hard stroke, a weaker second, then it dies away: bright, but not a strobe.
     const since = time - strike
     const glow = since < 0 ? 0 : since < 0.28 ? 1 : since < 0.36 ? 0.45 : Math.max(0, 0.85 - (since - 0.36) * 0.95)
+    // The bolt itself hangs in the eye a little longer than the light it throws.
+    const left = since < 0 ? 0 : Math.min(1, Math.max(0, (1.75 - since) * 1.1))
     weather.flash.value = glow
     flash.intensity = glow * 1.1
     bolts.forEach((bolt, i) => {
-      bolt.visible = glow > 0 && pair.includes(i)
-      ;(bolt.material as THREE.MeshBasicMaterial).opacity = Math.min(1, glow * 1.3)
+      bolt.visible = left > 0 && pair.includes(i)
+      ;(bolt.material as THREE.MeshBasicMaterial).opacity = left
     })
   })
 }
@@ -343,25 +346,47 @@ const inwards = (geometry: THREE.BufferGeometry) => {
   return geometry
 }
 
+/**
+ * How far water on the glass drifts sideways as it falls: with the wind, which blows to
+ * the left. The picture is seen from its back, so left is towards the higher numbers.
+ */
+const LEAN = 0.2
+
 /** Water running down the panes, painted once and slid downwards. */
 const runs = (k: Kit) => {
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 512
+  canvas.width = canvas.height = 1024
   const c = canvas.getContext('2d')!
-  c.strokeStyle = c.fillStyle = '#dce9ec'
+  c.strokeStyle = '#dce9ec'
   c.lineCap = 'round'
-  for (let i = 0; i < 15; i++) {
-    const [x, y, long] = [k.rand() * 500 + 6, k.rand() * 380, 12 + k.rand() ** 2 * 110]
-    c.lineWidth = 1.2
-    c.beginPath()
-    c.moveTo(x, y)
-    c.lineTo(x + (k.rand() - 0.5) * 8, y + long)
-    c.stroke()
-    c.beginPath()
-    c.ellipse(x, y + long, 1.7, 3.4, 0, 0, PI * 2)
-    c.fill()
+  // Each run wanders, leans with the wind, and thickens from nothing to its heavy lower end.
+  const run = (x: number, y: number, long: number, thick: number) => {
+    const [phase, bend] = [k.rand() * 6, 2 + k.rand() * 3]
+    const at = (t: number): [number, number] => [x + LEAN * long * t + (Math.sin(t * long * 0.026 + phase) - Math.sin(phase)) * bend * Math.min(1, t * 3), y + long * t]
+    const steps = Math.ceil(long / 7)
+    for (let i = 0; i < steps; i++) {
+      c.lineWidth = thick * (0.1 + 0.9 * ((i + 1) / steps) ** 1.4)
+      c.beginPath()
+      c.moveTo(...at(i / steps))
+      c.lineTo(...at((i + 1) / steps))
+      c.stroke()
+    }
+    return at
   }
-  for (const [r, speed, opacity, repeat] of [[4.7, 0.16, 0.3, 8], [4.68, 0.06, 0.22, 6]]) {
+  for (let i = 0; i < 10; i++) {
+    const long = 90 + k.rand() ** 1.5 * 190
+    const main = run(130 + k.rand() * 800, 20 + k.rand() * (960 - long), long, 4 + k.rand() * 2)
+    if (i % 3) continue
+    // A thinner one that runs into it from the side.
+    const [x, y] = main(0.62)
+    const [side, up] = [i % 2 ? -1 : 1, long * 0.36]
+    c.lineWidth = 1.6
+    c.beginPath()
+    c.moveTo(x + side * 9 - LEAN * up, y - up)
+    c.bezierCurveTo(x + side * 10, y - up * 0.6, x + side * 3, y - up * 0.35, x, y)
+    c.stroke()
+  }
+  for (const [r, speed, opacity, repeat] of [[4.7, 0.16, 0.34, 8], [4.68, 0.06, 0.2, 6]]) {
     const map = new THREE.CanvasTexture(canvas)
     map.colorSpace = THREE.SRGBColorSpace
     map.wrapS = map.wrapT = THREE.RepeatWrapping
@@ -372,36 +397,75 @@ const runs = (k: Kit) => {
   }
 }
 
+/** A raised stud of the tread plate: where it lies, and how far it is turned. */
+type Tread = [x: number, z: number, turn: number]
+
+/** All the studs as one flat shape, pointed at both ends, moved `down` metres towards the player. */
+const studs = (list: Tread[], down: number): THREE.BufferGeometry => {
+  const position: number[] = []
+  const index: number[] = []
+  for (const [x, z, turn] of list) {
+    const start = position.length / 3
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
+    for (const [a, b] of [[-0.052, 0], [-0.022, 0.014], [0.022, 0.014], [0.052, 0], [0.022, -0.014], [-0.022, -0.014]]) position.push(x + a * cos + b * sin, 0, z - a * sin + b * cos + down)
+    for (let i = 1; i < 5; i++) index.push(start, start + i, start + i + 1)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
+  geometry.setIndex(index)
+  return geometry
+}
+
+/** The part of a flat shape that lies inside a circle round 0,0. */
+const inCircle = (shape: [number, number][], r: number): [number, number][] => {
+  const sides = 48
+  for (let i = 0; i < sides; i++) {
+    const [nx, nz] = [Math.cos((i / sides) * PI * 2), Math.sin((i / sides) * PI * 2)]
+    const past = ([x, z]: [number, number]) => x * nx + z * nz - r
+    shape = shape.flatMap((p, j): [number, number][] => {
+      const q = shape[(j + 1) % shape.length]
+      const [a, b] = [past(p), past(q)]
+      const cut: [number, number] = [p[0] + ((q[0] - p[0]) * a) / (a - b), p[1] + ((q[1] - p[1]) * a) / (a - b)]
+      return [...(a <= 0 ? [p] : []), ...(a > 0 !== b > 0 ? [cut] : [])]
+    })
+  }
+  return shape
+}
+
 const buildRoom = (k: Kit) => {
-  // The floor: iron plates with dark seams, bolted at the corners.
+  // The floor: straight rows of iron plates with dark seams, bolted at the corners. No seam is round,
+  // or it would look like the side of something standing under the round table.
   k.cyl(5, 5, 0.2, '#0e161c', 0, -0.112, MID, {seg: 48, outline: false, cast: false})
-  const plates: [number, number, number][] = [[0.03, 1.5, 6], [1.524, 3.06, 12], [3.084, 4.66, 24]]
-  plates.forEach(([inner, outer, count], row) => {
-    for (let i = 0; i < count; i++) {
-      const wide = (PI * 2) / count
-      const gap = 0.024 / Math.max(inner, 0.6)
-      k.add(new THREE.RingGeometry(inner, outer, 6, 1, i * wide, wide - gap), (i + row) % 2 ? '#3c5369' : '#31465a', 0, 0, MID, {rx: -PI / 2, outline: false, cast: false})
-      if (!row) continue
-      // Every other plate has a tread, so boots hold on a wet floor.
-      const tread = outer - inner - 0.5
-      if ((i + row) % 2) {
-        for (let u = 0; u * 0.17 <= tread; u++) {
-          const r = inner + 0.25 + u * 0.17
-          const across = Math.floor((r * wide - 0.34) / 0.17)
-          for (let v = 0; v <= across; v++) {
-            const a = i * wide + wide / 2 - gap / 2 + ((v - across / 2) * 0.17) / r
-            k.box(0.085, 0.006, 0.018, '#56708a', Math.cos(a) * r, 0.003, MID - Math.sin(a) * r, {ry: a + ((u + v) % 2 ? 0.8 : -0.8), outline: false, cast: false})
-          }
-        }
-      }
-      for (const r of [inner + 0.12, outer - 0.12]) {
-        for (const off of [0.1 / r, wide - gap - 0.1 / r]) {
-          const a = i * wide + off
-          k.cyl(0.018, 0.024, 0.014, PALE_IRON, Math.cos(a) * r, 0.007, MID - Math.sin(a) * r, {seg: 8, line: 0.4, cast: false})
+  const [long, deep, gap, reach] = [1.5, 1.12, 0.026, 4.72]
+  const lift: Tread[] = []
+  for (let row = -5; row < 5; row++) {
+    for (let col = -4; col < 4; col++) {
+      const [x, z] = [(col + (row & 1) * 0.5 + 0.25) * long, (row + 0.3) * deep]
+      const [x1, z1] = [x + long - gap, z + deep - gap]
+      const outline = inCircle([[x, z], [x1, z], [x1, z1], [x, z1]], reach)
+      if (outline.length < 3) continue
+      const treaded = (row + col) & 1
+      const plate = new THREE.ShapeGeometry(new THREE.Shape(outline.map(([px, pz]) => new THREE.Vector2(px, -pz))))
+      k.add(plate, treaded ? '#3c5369' : '#31465a', 0, 0, MID, {rx: -PI / 2, outline: false, cast: false})
+      const corners = [x + 0.1, x1 - 0.1].flatMap(px => [z + 0.1, z1 - 0.1].map((pz): [number, number] => [px, pz]))
+      for (const [px, pz] of corners) if (Math.hypot(px, pz) < reach - 0.1) k.cyl(0.018, 0.024, 0.014, PALE_IRON, px, 0.007, MID + pz, {seg: 8, line: 0.4, cast: false})
+      if (!treaded) continue
+      // Every other plate is tread plate, so boots hold on a wet floor: raised studs that turn about.
+      const [across, down] = [11, 8]
+      for (let u = 0; u < across; u++) {
+        for (let v = 0; v < down; v++) {
+          const px = x + ((u + 0.5) / across) * (long - gap)
+          const pz = z + ((v + 0.5) / down) * (deep - gap)
+          if (Math.hypot(px, pz) > reach - 0.1 || corners.some(([cx, cz]) => Math.hypot(px - cx, pz - cz) < 0.07)) continue
+          lift.push([px, pz, (u + v) & 1 ? 0.785 : -0.785])
         }
       }
     }
-  })
+  }
+  // Each stud is a light shape over a dark one that shows along its lower side.
+  k.add(studs(lift, 0.009), '#16232f', 0, 0.002, MID, {outline: false, cast: false})
+  k.add(studs(lift, 0), '#5a7590', 0, 0.004, MID, {outline: false, cast: false})
 
   // A low iron wall with a brass sill, then glass held in a lattice of slanting bars, as on the old
   // Scottish lights. One whole diamond frames the dealer's head.
@@ -465,7 +529,7 @@ const buildLens = (k: Kit) => {
     for (const [h, r] of [[0.22, 0.435], [0.93, 0.395]]) k.add(new THREE.TorusGeometry(r, 0.025, 8, 32), BRASS, x, h, z, {rx: PI / 2, line: 0.7})
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * PI * 2
-      k.cyl(0.026, 0.026, 0.03, BRASS, x + Math.cos(a) * 0.6, 0.13, z + Math.sin(a) * 0.6, {seg: 6, line: 0.5, cast: false})
+      k.cyl(0.026, 0.026, 0.03, IRON, x + Math.cos(a) * 0.6, 0.13, z + Math.sin(a) * 0.6, {seg: 6, line: 0.5, cast: false})
     }
   })
   const front = Math.atan2(0 - x, 1.3 - z)
@@ -536,19 +600,21 @@ const buildLens = (k: Kit) => {
     }
   }, turning)
 
-  // The beams: one narrow bright core in a wider pale one. They fade to nothing far out over the
-  // sea, and tilt up enough to pass over the player's head.
-  const ray = (long: number, near: number, far: number, strength: number) => {
-    const geometry = new THREE.CylinderGeometry(near, far, long, 36, 12, true).rotateZ(PI / 2).translate(long / 2, 0, 0)
+  // The beams: three cones one inside another, brightest and shortest in the middle, all gone a few
+  // metres past the glass. The storm's own paint takes over from there. They are laid over the
+  // night, not added to it: yellow added to blue is khaki. They tilt up enough to pass over the
+  // player's head.
+  const ray = (long: number, near: number, far: number, strength: number, c: Col) => {
+    const geometry = new THREE.CylinderGeometry(near, far, long, 36, 16, true).rotateZ(PI / 2).translate(long / 2, 0, 0)
     const at = geometry.attributes.position
-    const color = new Float32Array(at.count * 3)
-    const lamp = new THREE.Color('#ffdf90')
-    for (let i = 0; i < at.count; i++) lamp.clone().multiplyScalar(strength * (1 - at.getX(i) / long) ** 1.5).toArray(color, i * 3)
-    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3))
+    const color = new Float32Array(at.count * 4)
+    const lamp = new THREE.Color(c)
+    for (let i = 0; i < at.count; i++) color.set([lamp.r, lamp.g, lamp.b, strength * Math.max(0, 1 - at.getX(i) / long) ** 1.7], i * 4)
+    geometry.setAttribute('color', new THREE.BufferAttribute(color, 4))
     return geometry
   }
-  const light = new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false})
-  const rays = [ray(50, 0.27, 3.1, 0.075), ray(50, 0.13, 1.6, 0.11)]
+  const light = new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false})
+  const rays = [ray(13, 0.25, 0.78, 0.08, '#ffd040'), ray(9.5, 0.17, 0.4, 0.22, '#ffcb30'), ray(6.5, 0.08, 0.15, 0.42, '#ffe27a')]
   for (const s of [-1, 1]) {
     const beam = new THREE.Group()
     beam.rotation.set(0, s < 0 ? PI : 0, 0.05)
@@ -709,14 +775,16 @@ const buildHangingLamp = (k: Kit) => {
   swing.position.set(x, hook, z)
   k.root.add(swing)
   const at = y - hook
+  // The light sits inside the lantern, so close that it would wash out any tone. Paint the iron flat.
+  const iron = k.glow('#1a2833', 1)
   k.batch(() => {
-    const o = {parent: swing, cast: false}
+    const o = {parent: swing, cast: false, outline: true}
     for (let i = 0; i < 17; i++) k.add(new THREE.TorusGeometry(0.03, 0.009, 6, 12), PALE_IRON, 0, at + 0.36 + i * 0.085, 0, {...o, ry: i % 2 ? PI / 2 : 0, line: 0.5}).scale.y = 1.7
     k.add(new THREE.TorusGeometry(0.1, 0.012, 6, 20, PI), BRASS, 0, at + 0.22, 0, {...o, line: 0.6})
-    k.add(loft([[0.12, 0.17, 0.17], [0.15, 0.17, 0.17], [0.22, 0.08, 0.08], [0.27, 0.05, 0.05]], {power: 2, seg: 24, steps: 2}), DARK_IRON, 0, at, 0, o)
+    k.add(loft([[0.12, 0.17, 0.17], [0.15, 0.17, 0.17], [0.22, 0.08, 0.08], [0.27, 0.05, 0.05]], {power: 2, seg: 24, steps: 2}), iron, 0, at, 0, o)
     k.cyl(0.085, 0.085, 0.22, k.glow('#ffd478', 1.7), 0, at, 0, {...o, outline: false})
-    k.cyl(0.12, 0.14, 0.07, DARK_IRON, 0, at - 0.15, 0, o)
-    for (let i = 0; i < 4; i++) k.cyl(0.009, 0.009, 0.26, DARK_IRON, Math.cos(i * PI / 2 + 0.6) * 0.115, at, Math.sin(i * PI / 2 + 0.6) * 0.115, {...o, line: 0.5, seg: 6})
+    k.cyl(0.12, 0.14, 0.07, iron, 0, at - 0.15, 0, o)
+    for (let i = 0; i < 4; i++) k.cyl(0.009, 0.009, 0.26, iron, Math.cos(i * PI / 2 + 0.6) * 0.115, at, Math.sin(i * PI / 2 + 0.6) * 0.115, {...o, line: 0.5, seg: 6})
   }, swing)
   const bulb = new THREE.Vector3()
   k.tick(time => {
@@ -737,11 +805,27 @@ const dressDealer = (k: Kit) => {
   })
   k.batch(() => {
     const o = {parent: head, line: 0.8}
-    const tip = -0.13
-    // A sou'wester: short in front, long down the back of the neck.
-    k.add(loft([[0.118, 0.245, 0.29, -0.055], [0.13, 0.25, 0.295, -0.055], [0.165, 0.178, 0.19, -0.01], [0.18, 0.168, 0.178, -0.006]], {power: 2, seg: 36, steps: 3}), OILSKIN, 0, 0, 0, {...o, rx: tip})
-    k.add(loft([[0.16, 0.166, 0.174], [0.225, 0.155, 0.163], [0.285, 0.105, 0.112], [0.315, 0.035, 0.038]], {power: 2, seg: 32}), OILSKIN, 0, 0, 0, {...o, rx: tip})
-    k.add(loft([[0.168, 0.171, 0.18], [0.198, 0.166, 0.175]], {power: 2, seg: 32}), '#22313d', 0, 0, 0, {...o, rx: tip, line: 0.4, cast: false})
+    // A sou'wester of oiled cloth: the brim turned up in front and hanging long over the neck.
+    const hat = {...o, rx: -0.1}
+    const brim = loft([[0.112, 0.17, 0.178], [0.106, 0.225, 0.238], [0.11, 0.268, 0.285], [0.118, 0.274, 0.292], [0.126, 0.266, 0.283], [0.13, 0.225, 0.238], [0.15, 0.17, 0.178]], {power: 2, seg: 48, steps: 3})
+    const at = brim.attributes.position
+    for (let i = 0; i < at.count; i++) {
+      const [x, y, z] = [at.getX(i), at.getY(i), at.getZ(i)]
+      const r = Math.hypot(x, z) || 1
+      const out = Math.min(1, Math.max(0, (r - 0.17) / 0.11))
+      const [ahead, behind] = [THREE.MathUtils.smoothstep(z / r, 0.1, 1), THREE.MathUtils.smoothstep(-z / r, -0.25, 1)]
+      const pull = 1 - 0.14 * out * ahead
+      at.setXYZ(i, x * pull * (1 - 0.1 * out * behind), y + out ** 1.6 * (0.075 * ahead - 0.03 - 0.15 * behind), z * pull * (1 + 0.12 * out * behind))
+    }
+    brim.computeVertexNormals()
+    k.add(brim, OILSKIN, 0, 0, 0, hat)
+    const crown: Ring[] = [[0.143, 0.172, 0.18], [0.18, 0.168, 0.176], [0.235, 0.147, 0.155], [0.285, 0.1, 0.106], [0.312, 0.034, 0.036]]
+    k.add(loft(crown, {power: 2, seg: 36}), OILSKIN, 0, 0, 0, hat)
+    // The seams where its six pieces are sewn together.
+    for (let i = 0; i < 6; i++) {
+      const a = PI / 2 + (i / 6) * PI * 2
+      k.add(tube(crown.slice(0, 4).concat([[0.313, 0.02, 0.02]]).map(([y, w, deep]): Vec => [Math.cos(a) * w, y, Math.sin(a) * deep]), [0.006, 0.006, 0.006, 0.006, 0.005], 6, 4), '#d6970f', 0, 0, 0, {...hat, line: 0.3, cast: false})
+    }
     // Brighter glass than a lantern head has by itself: he is lit from within, and it shows.
     k.cyl(0.1133, 0.1133, 0.24, k.glow('#ffcd62', 1.12), 0, 0, 0, {...o, seg: 6, ry: PI / 6, outline: false, cast: false})
     // The white beard of forty winters, hung from the lantern's foot.
@@ -755,11 +839,78 @@ const dressDealer = (k: Kit) => {
   }, head)
   k.batch(() => {
     const o = {parent: body, line: 0.4, cast: false}
-    // Shoulder cape of the oilskin, and a whistle on a cord.
-    k.add(loft([[1.172, 0.28, 0.19], [1.29, 0.27, 0.18], [1.38, 0.195, 0.142], [1.44, 0.112, 0.105]], {power: 2.4, seg: 36}), '#d08f14', 0, 0, 0, {parent: body, line: 0.8})
-    k.add(tube([[-0.05, 1.27, 0.193], [-0.075, 1.19, 0.19], [-0.095, 1.12, 0.165]], [0.005, 0.005, 0.005], 6), FOAM, 0, 0, 0, {...o, line: 0.3})
-    k.cyl(0.014, 0.014, 0.06, BRASS, -0.098, 1.09, 0.166, {...o, rz: 0.3, seg: 12})
+    // The oilskin's shoulder cape. It hangs clear over the shoulder straps and both sleeves, lower at
+    // the sides than in front, with a hem along its edge and one dark line under that.
+    const rings: Ring[] = [[1.192, 0.428, 0.19], [1.27, 0.408, 0.182], [1.33, 0.355, 0.17], [1.39, 0.25, 0.15], [1.44, 0.155, 0.132], [1.48, 0.12, 0.118]]
+    const cape = (list: Ring[]) => {
+      const geometry = loft(list, {power: 2.5, seg: 40})
+      const {position} = geometry.attributes
+      for (let i = 0; i < position.count; i++) {
+        const y = position.getY(i)
+        position.setY(i, y - 0.03 * Math.min(1, Math.abs(position.getX(i)) / 0.37) ** 2 * Math.min(1, Math.max(0, (1.42 - y) / 0.16)))
+      }
+      geometry.computeVertexNormals()
+      return geometry
+    }
+    k.add(cape(rings), '#d9980f', 0, 0, 0, {parent: body, line: 0.8})
+    k.add(cape([[1.188, 0.434, 0.195], [1.205, 0.43, 0.194]]), '#b0740c', 0, 0, 0, o)
+    k.add(cape([[1.177, 0.433, 0.194], [1.1885, 0.4335, 0.1945]]), k.glow('#04080b', 1), 0, 0, 0, {...o, outline: false})
+    // A whistle on a cord round his neck.
+    const front = frontOf(rings, 2.5)
+    const on = (x: number, y: number): Vec => [x, y, front(x, y) + 0.008]
+    for (const side of [-1, 1]) k.add(tube([on(side * 0.07, 1.36), on(side * 0.042, 1.3), on(side * 0.008, 1.255)], [0.004, 0.004, 0.004], 6), FOAM, 0, 0, 0, {...o, line: 0.3})
+    k.cyl(0.012, 0.012, 0.05, BRASS, 0, 1.228, front(0, 1.24) + 0.018, {...o, seg: 12})
+    k.ball(0.017, BRASS, 0, 1.2, front(0, 1.215) + 0.018, o)
   }, body)
+  dressSleeves(k)
+}
+
+/** The shaded underside of each sleeve, and the folds at the elbow. */
+const dressSleeves = (k: Kit) => {
+  const {arms} = k.dealer!
+  const {path, radii} = sleeveOf(k.def.dealer)
+  const spans = path.length - 1
+  k.batch(() => {
+    const o = {parent: arms, outline: false, cast: false}
+    for (const side of [-1, 1]) {
+      const curve = new THREE.CatmullRomCurve3(path.map(([x, y, z]) => new THREE.Vector3(x * side, y, z)), false, 'centripetal')
+      /** A point on the sleeve: how far along, how far round from its underside, how far off the cloth. */
+      const on = (t: number, turn: number, lift: number): Vec => {
+        const from = Math.min(spans - 1, Math.floor(t * spans))
+        const mix = t * spans - from
+        const r = radii[from] + (radii[from + 1] - radii[from]) * mix * mix * (3 - 2 * mix) + lift
+        const along = curve.getTangent(t)
+        const under = new THREE.Vector3(0, -1, 0).addScaledVector(along, along.y).normalize()
+        const across = new THREE.Vector3().crossVectors(along, under)
+        return curve.getPoint(t).addScaledVector(under, Math.cos(turn) * r).addScaledVector(across, Math.sin(turn) * r).toArray()
+      }
+      const [rows, cols] = [40, 16]
+      const position: number[] = []
+      const index: number[] = []
+      for (let i = 0; i <= rows; i++) {
+        // It reaches further round on the side the player sees, and narrows to nothing at the cuff.
+        const narrow = Math.min(1, ((rows - i) / rows) * 4) ** 0.6
+        const [from, to] = side > 0 ? [-2.1, 1.3] : [-1.3, 2.1]
+        for (let j = 0; j <= cols; j++) position.push(...on(0.2 + (i / rows) * 0.76, narrow * (from + ((to - from) * j) / cols), 0.0028))
+      }
+      for (let i = 0; i < rows; i++) {
+        for (let j = 0; j < cols; j++) {
+          const a = i * (cols + 1) + j
+          index.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1)
+        }
+      }
+      const shade = new THREE.BufferGeometry()
+      shade.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+      shade.setIndex(index)
+      shade.computeVertexNormals()
+      k.add(shade, '#c4820f', 0, 0, 0, o)
+      // The folds start at the inside of the elbow and die out across the front of the arm.
+      for (const [t, end, bend] of [[0.5, 2.05, 0.035], [0.565, 2.45, 0.012], [0.635, 2.1, -0.02]]) {
+        const fold = [0, 0.33, 0.67, 1].map(u => on(t + bend * u * u, -side * (1 + (end - 1) * u), 0.0045))
+        k.add(tube(fold, [0.002, 0.0042, 0.003, 0.0008], 6, 4), k.glow('#04080b', 1), 0, 0, 0, o)
+      }
+    }
+  }, arms)
 }
 
 const dressTable = (k: Kit) => {
@@ -779,6 +930,9 @@ const dressTable = (k: Kit) => {
       k.add(new THREE.CylinderGeometry(1, 1, 0.05, 20).rotateX(PI / 2), BRASS, 0, 0, 0, s).scale.set(0.071, 0.05, 1)
       for (const n of [-0.032, 0.032]) k.ball(0.009, '#ecc56a', n, 0.047, 0, {...s, line: 0.3})
     }
+    // The iron plinth the column is bolted down to, which shows where the table really stands.
+    k.cyl(0.6, 0.63, 0.045, '#4a6072', 0, 0.0365, mid, {...o, seg: 40, line: 1})
+    for (let i = 0; i < 12; i++) k.cyl(0.02, 0.02, 0.022, PALE_IRON, Math.cos((i / 12) * PI * 2) * 0.52, 0.07, mid + Math.sin((i / 12) * PI * 2) * 0.52, {...o, seg: 6})
     // Gussets and foundation bolts on the column.
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * PI * 2
@@ -786,6 +940,7 @@ const dressTable = (k: Kit) => {
       if (i % 2) k.rbox(0.13, 0.17, 0.025, IRON, Math.cos(a) * 0.18, 0.19, mid + Math.sin(a) * 0.18, {...o, ry: -a})
     }
     // An enamel mug and a pocket spyglass at the player's right.
+    k.foot(0.042, 0.72, 0.8, -0.13, {parent: k.table!, line: 0.45})
     k.cyl(0.046, 0.042, 0.098, FOAM, 0.72, 0.851, -0.13, {...o, cast: true})
     k.cyl(0.048, 0.048, 0.01, '#2f5468', 0.72, 0.9, -0.13, {...o, line: 0.3})
     k.cyl(0.04, 0.04, 0.003, '#3a2416', 0.72, 0.906, -0.13, {...o, outline: false})
@@ -851,8 +1006,9 @@ const chart = (c: CanvasRenderingContext2D) => {
         c.beginPath()
         c.moveTo(0, 0)
         c.lineTo(s * 40, -40)
-        // The arms towards the words are short, to keep the print clear.
-        c.lineTo(0, i % 2 && turn === 0 ? -118 : -long)
+        // The arms towards the words are short, to keep the print clear, and so is the one towards the
+        // player, or it would come out between the cards.
+        c.lineTo(0, turn || !i ? -long : i === 2 ? -100 : -118)
         c.fill()
       }
       c.restore()

@@ -277,24 +277,34 @@ export const neonNightMarket: SceneDef = {
       c.lineCap = 'round'
       c.strokeStyle = '#3d2d8c'
       c.lineWidth = 5
-      for (const [x, y, r] of [[-930, -160, 210], [960, -60, 220], [-380, 260, 170], [420, 270, 180], [0, -800, 260]]) {
+      for (const [x, y, r] of [[-930, -160, 210], [960, -60, 220], [-445, 205, 180], [445, 205, 180], [0, -800, 260]]) {
         for (let i = 1; i <= 4; i++) (c.beginPath(), c.arc(x, y, (r * i) / 4, 0, PI * 2), c.stroke())
       }
-      c.strokeStyle = '#c23a9c'
-      c.lineWidth = 9
+      // The koi swim in the rings either side of the player's cards, clear of the chips and the bowl.
+      c.lineJoin = 'round'
       for (const s of [-1, 1]) {
         c.save()
-        c.translate(s * 960, s < 0 ? 0 : -40)
-        c.scale(s, 1)
-        c.rotate(-0.95)
+        c.translate(s * 450, 205)
+        c.scale(s * 0.46, 0.46)
+        c.rotate(-0.5)
+        c.fillStyle = '#7a2a8c'
+        c.strokeStyle = '#d64aac'
+        c.lineWidth = 9
         c.beginPath()
-        c.moveTo(-190, 0)
-        c.bezierCurveTo(-120, -95, 60, -85, 130, 0)
-        c.bezierCurveTo(60, 70, -110, 85, -190, 0)
+        for (const way of [-1, 1]) (c.moveTo(-90, way * 50), c.quadraticCurveTo(-50, way * 130, 10, way * 125), c.quadraticCurveTo(0, way * 85, -20, way * 55))
         c.moveTo(130, 0)
         c.quadraticCurveTo(170, -80, 235, -85)
         c.quadraticCurveTo(200, 0, 225, 75)
         c.quadraticCurveTo(165, 65, 130, 0)
+        c.fill()
+        c.stroke()
+        c.beginPath()
+        c.moveTo(-190, 0)
+        c.bezierCurveTo(-120, -95, 60, -85, 130, 0)
+        c.bezierCurveTo(60, 70, -110, 85, -190, 0)
+        c.fill()
+        c.stroke()
+        c.beginPath()
         c.moveTo(-105, -48)
         c.quadraticCurveTo(-70, 0, -105, 48)
         c.stroke()
@@ -309,14 +319,38 @@ export const neonNightMarket: SceneDef = {
   },
   cardBack: '#e0218a',
   cardArt: c => {
-    // A paper lantern with a spark in it.
-    for (const y of [-128, 128]) (c.beginPath(), c.moveTo(-46, y), c.lineTo(46, y), c.stroke())
-    for (const x of [40, 104]) (c.beginPath(), c.ellipse(0, 0, x, 122, 0, 0, PI * 2), c.stroke())
-    c.beginPath()
-    c.moveTo(0, -128), c.lineTo(0, -190), c.moveTo(-22, 134), c.lineTo(-22, 196), c.moveTo(0, 134), c.lineTo(0, 214), c.moveTo(22, 134), c.lineTo(22, 196)
+    // A paper lantern, solid and pale with a dark edge, so it stands clear of the rays from the seat.
+    const pale = c.fillStyle
+    const lantern = () => {
+      c.beginPath()
+      c.ellipse(0, 0, 112, 122, 0, 0, PI * 2)
+      c.rect(-50, -150, 100, 34)
+      c.rect(-50, 116, 100, 34)
+    }
+    const strings = () => {
+      c.beginPath()
+      c.moveTo(0, -150), c.lineTo(0, -200)
+      for (const [x, y] of [[-26, 196], [0, 212], [26, 196]]) (c.moveTo(x, 150), c.lineTo(x, y))
+      c.stroke()
+    }
+    c.strokeStyle = '#6a0f5a'
+    c.lineWidth = 34
+    strings()
+    c.lineWidth = 26
+    lantern()
     c.stroke()
+    c.strokeStyle = pale
+    c.lineWidth = 13
+    strings()
+    lantern()
+    c.fill()
+    // Its ribs and the spark inside, in the pink of the card.
+    c.strokeStyle = c.fillStyle = '#e0218a'
+    c.lineWidth = 9
+    for (const y of [-76, 76]) (c.beginPath(), c.ellipse(0, y, 86, 15, 0, 0, PI), c.stroke())
+    for (const y of [-116, 116]) (c.beginPath(), c.moveTo(-50, y), c.lineTo(50, y), c.stroke())
     c.beginPath()
-    for (const [x, y] of [[16, -84], [-44, 12], [-6, 12], [-16, 84], [44, -14], [6, -14]]) c.lineTo(x, y)
+    for (const [x, y] of [[20, -62], [-42, 14], [-6, 14], [-20, 68], [42, -10], [6, -10]]) c.lineTo(x, y)
     c.fill()
   },
   build: k => {
@@ -355,6 +389,79 @@ export const neonNightMarket: SceneDef = {
       solid(rod(0.004, 0.004, 0.2, 4), '#33206e', x, y + r * 1.15 + 0.1, z, {outline: false, cast: false})
     }
 
+    /** A small bottle with a neck and a cap, `size` 1 being a shelf bottle 32 cm tall. */
+    const bottle = (x: number, y: number, z: number, c: Col, cap: Col, size = 1, label = true) => {
+      const r = 0.046 * size
+      solid(loft([[0, r, r], [0.16 * size, r, r], [0.215 * size, r * 0.42, r * 0.42], [0.29 * size, r * 0.38, r * 0.38]], {power: 2, seg: 14, steps: 3}), c, x, y, z, {line: 0.45, cast: false})
+      solid(rod(r * 0.5, r * 0.5, 0.035 * size, 10), cap, x, y + 0.3 * size, z, {line: 0.3, cast: false})
+      if (label) solid(rod(r * 1.05, r * 1.05, 0.08 * size, 14), '#fff0d8', x, y + 0.085 * size, z, {outline: false, cast: false})
+    }
+
+    type Good = 'bottle' | 'jar' | 'tin' | 'bowls' | 'cat' | 'pineapple'
+    /** How much shelf each kind takes up. */
+    const ROOM: Record<Good, number> = {bottle: 0.115, jar: 0.15, tin: 0.145, bowls: 0.21, cat: 0.25, pineapple: 0.19}
+    /** One thing on a shelf, facing across the alley. */
+    const good = (kind: Good, x: number, y: number, z: number, c: Col, c2: Col, ry: number) => {
+      const o = {line: 0.45, cast: false}
+      const flat = {outline: false, cast: false}
+      if (kind === 'bottle') bottle(x, y, z, c, c2)
+      else if (kind === 'jar') {
+        solid(loft([[0, 0.058, 0.058], [0.02, 0.064, 0.064], [0.12, 0.064, 0.064], [0.15, 0.05, 0.05]], {power: 2, seg: 16, steps: 2}), c, x, y, z, o)
+        solid(rod(0.056, 0.056, 0.036, 16), c2, x, y + 0.165, z, {...o, line: 0.4})
+        solid(rod(0.0665, 0.0665, 0.055, 16), '#fff0d8', x, y + 0.07, z, flat)
+      } else if (kind === 'tin') {
+        solid(rod(0.061, 0.061, 0.17, 16), '#d8ccff', x, y + 0.085, z, o)
+        solid(rod(0.0635, 0.0635, 0.125, 16), c, x, y + 0.085, z, flat)
+        solid(rod(0.0655, 0.0655, 0.04, 16), c2, x, y + 0.09, z, flat)
+      } else if (kind === 'bowls') {
+        for (let i = 0; i < 4; i++) solid(rod(0.092, 0.05, 0.055, 16), i % 2 ? c2 : c, x, y + 0.03 + i * 0.045, z, o)
+      } else if (kind === 'pineapple') {
+        solid(loft([[0, 0.05, 0.05], [0.07, 0.076, 0.076], [0.15, 0.07, 0.07], [0.2, 0.035, 0.035]], {power: 2, seg: 14, steps: 3}), c, x, y, z, o)
+        for (const h of [0.05, 0.095, 0.14]) solid(new THREE.TorusGeometry(h > 0.12 ? 0.071 : 0.075, 0.004, 5, 18), '#a8501f', x, y + h, z, {...flat, rx: PI / 2})
+        for (let i = 0; i < 5; i++) solid(new THREE.ConeGeometry(0.02, 0.13, 6), c2, x + Math.cos(i * 1.257) * 0.022, y + 0.25, z + Math.sin(i * 1.257) * 0.022, {...o, line: 0.35, rx: Math.sin(i * 1.257) * 0.45, rz: -Math.cos(i * 1.257) * 0.45})
+      } else {
+        // The lucky cat, one paw up.
+        const g = new THREE.Group()
+        g.position.set(x, y, z)
+        g.rotation.y = ry
+        k.root.add(g)
+        const on = {...o, parent: g}
+        const plain = {...flat, parent: g}
+        solid(loft([[0, 0.078, 0.066], [0.07, 0.084, 0.07], [0.15, 0.055, 0.05]], {power: 2, seg: 18, steps: 3}), c, 0, 0, 0, on)
+        solid(globe(0.074, 16), c, 0, 0.205, 0.005, on).scale.set(1.12, 0.88, 0.92)
+        for (const side of [-1, 1]) {
+          solid(new THREE.ConeGeometry(0.026, 0.05, 8), c, side * 0.05, 0.273, 0, {...on, line: 0.35, rz: side * -0.35})
+          solid(globe(0.0085, 8), '#24104a', side * 0.03, 0.212, 0.07, plain).scale.y = 1.4
+          solid(globe(0.012, 8), '#ff7a8a', side * 0.052, 0.188, 0.055, plain).scale.set(1, 0.6, 0.6)
+          solid(globe(0.022, 8), c, side * 0.04, 0.018, 0.06, {...on, line: 0.35})
+        }
+        solid(globe(0.007, 8), PINK, 0, 0.196, 0.075, plain)
+        solid(tube([[0.066, 0.1, 0.03], [0.108, 0.15, 0.04], [0.108, 0.24, 0.045]], [0.022, 0.022, 0.027], 10, 4), c, 0, 0, 0, on)
+        solid(rod(0.06, 0.062, 0.016, 16), PINK, 0, 0.145, 0.003, plain)
+        solid(rod(0.026, 0.026, 0.012, 14), c2, 0, 0.1, 0.073, {...on, line: 0.35, rx: PI / 2})
+      }
+    }
+    /** What the stalls nearest the player keep on their two shelves: a kind, how many, and its colours. */
+    const SHELVES: Record<Wares, [Good, number, Col, Col][][]> = {
+      noodles: [
+        [['tin', 3, '#d83a4a', YELLOW], ['bowls', 2, '#2fb8d0', '#fff0d8'], ['jar', 4, ORANGE, '#d83a4a'], ['bottle', 5, '#3a8a4a', YELLOW]],
+        [['bottle', 4, '#a83a2a', '#fff0d8'], ['bowls', 1, PINK, '#fff0d8'], ['jar', 3, '#58c23a', YELLOW], ['cat', 1, '#fff6e8', YELLOW], ['tin', 4, '#2f8ad0', '#fff0d8']],
+      ],
+      fruit: [
+        [['jar', 4, '#d83a6a', '#fff0d8'], ['pineapple', 2, '#ffb52f', '#3fa83a'], ['bottle', 5, ORANGE, '#58c23a'], ['jar', 3, '#8a5af0', YELLOW]],
+        [['bottle', 4, '#58c23a', PINK], ['cat', 1, '#ffd23f', '#fff0d8'], ['tin', 3, '#2f9ab8', YELLOW], ['pineapple', 2, '#ffb52f', '#3fa83a'], ['jar', 3, ORANGE, '#fff0d8']],
+      ],
+      fish: [
+        [['tin', 5, '#2f6fd0', '#fff0d8'], ['bottle', 5, '#1c9aa8', ORANGE], ['jar', 4, '#ff8a4a', '#fff0d8']],
+        [['jar', 4, '#d83a6a', YELLOW], ['tin', 4, ORANGE, '#fff0d8'], ['bowls', 2, '#2fb8d0', '#fff0d8'], ['bottle', 3, '#8a5af0', YELLOW]],
+      ],
+      grill: [
+        [['bottle', 5, '#a83a2a', YELLOW], ['tin', 4, '#d9a03a', '#d83a4a'], ['jar', 4, '#8a5af0', '#fff0d8']],
+        [['jar', 3, '#58c23a', '#fff0d8'], ['bowls', 2, PINK, '#fff0d8'], ['bottle', 4, '#2f9ab8', '#fff0d8'], ['tin', 4, '#d83a8a', YELLOW]],
+      ],
+      radio: [],
+    }
+
     type Wares = 'noodles' | 'fruit' | 'grill' | 'fish' | 'radio'
 
     /** A stall against the wall on one side. `s` is -1 for the left, 1 for the right. */
@@ -367,7 +474,9 @@ export const neonNightMarket: SceneDef = {
       for (let i = 0; i < 5; i++) solid(block(0.035, 0.62, 0.42), i % 2 ? stripes[0] : stripes[1], at(front + 0.02), 0.5, z + (i - 2) * 0.485, {line: 0.6, cast: false})
       solid(block(0.96, 0.06, half * 2 + 0.1), '#c9a0e8', at(front + 0.4), 0.91, z, {line: 0.8})
       lit(block(0.025, 0.03, half * 2), glow, 1.5, at(front - 0.02), 0.85, z)
-      shine.push({x: at(front - 0.3), z: z + 0.5, low: 0.3, high: 0.85, w: 0.5, c: glow}, {x: at(front - 0.3), z: z - 0.6, low: 0.3, high: 0.85, w: 0.5, c: glow})
+      // Beside the table the reflection is seen from its foot, where the counter meets the water.
+      const low = z > -2 ? 0.06 : 0.3
+      shine.push({x: at(front - 0.3), z: z + 0.5, low, high: 0.85, w: 0.5, c: glow}, {x: at(front - 0.3), z: z - 0.6, low, high: 0.85, w: 0.5, c: glow})
       // Posts and a striped awning with a scalloped edge.
       for (const dz of [-half, half]) for (const d of [front, 4.6]) solid(block(0.07, 2.7, 0.07), '#7a62c0', at(d), 1.36, z + dz, {line: 0.7})
       const wide = (half * 2 + 0.3) / 9
@@ -380,12 +489,23 @@ export const neonNightMarket: SceneDef = {
       // The lit back wall, with shelves of stock.
       lit(block(0.05, 1.5, half * 2), glow === CYAN ? '#1f7fa0' : '#d9763a', 0.62, at(4.83), 1.65, z)
       const stock = [PINK, '#2fb8d0', YELLOW, '#58c23a', ORANGE, '#8a5af0', '#fff0d0']
-      for (const y of [1.25, 1.72]) {
+      // From a few metres off the stock is seen one thing at a time; further down the alley blocks of colour do.
+      const close = z > -5
+      for (const [n, y] of [1.25, 1.72].entries()) {
         solid(block(0.32, 0.04, half * 2), '#6a3f9a', at(4.66), y, z, {line: 0.6, cast: false})
         for (let dz = -half + 0.14; dz < half - 0.1; dz += 0.15 + k.rand() * 0.08) {
           const h = 0.13 + k.rand() * 0.17
           const thing = k.rand() < 0.5 ? block(0.13, h, 0.11) : rod(0.035 + k.rand() * 0.02, 0.06, h, 7)
-          solid(thing, pick(stock), at(4.62), y + 0.02 + h / 2, z + dz, {line: 0.45, cast: false})
+          const c = pick(stock)
+          if (!close) solid(thing, c, at(4.62), y + 0.02 + h / 2, z + dz, {line: 0.45, cast: false})
+        }
+        if (!close) continue
+        const row = SHELVES[wares][n].flatMap(([kind, count, c, c2]) => Array.from({length: count}, () => ({kind, c, c2})))
+        const gap = (half * 2 - 0.16 - row.reduce((sum, {kind}) => sum + ROOM[kind], 0)) / (row.length - 1)
+        let dz = half - 0.08
+        for (const {kind, c, c2} of row) {
+          good(kind, at(4.61), y + 0.02, z + dz - ROOM[kind] / 2, c, c2, turn)
+          dz -= ROOM[kind] + gap
         }
       }
       for (const dz of [-0.85, 0, 0.85]) paperLantern(at(2.82), 2.0, z + dz, dz ? glow : YELLOW, dz ? 0.11 : 0.14)
@@ -403,7 +523,7 @@ export const neonNightMarket: SceneDef = {
           steam.push([[at(3.35), top + 0.34, z + dz], 0.17])
         }
         for (let n = 0; n < 3; n++) for (let i = 0; i < 4 - n; i++) solid(rod(0.1, 0.055, 0.06, 14), n % 2 ? '#fff0e0' : PINK, at(3.2 + (n % 2) * 0.24), top + 0.035 + i * 0.045, z + 0.28 + n * 0.23, {line: 0.45})
-        for (let i = 0; i < 3; i++) solid(rod(0.022, 0.035, 0.2, 8), [ORANGE, '#58c23a', '#fff0d0'][i], at(3.1), top + 0.1, z + 1.0 + i * 0.09, {line: 0.4})
+        for (let i = 0; i < 3; i++) bottle(at(3.1), top, z + 0.98 + i * 0.1, [ORANGE, '#58c23a', '#d83a4a'][i], '#fff0d0', 0.8)
       } else if (wares === 'fruit') {
         // Tilted crates, each heaped with one kind of fruit.
         ;[ORANGE, '#58d23a', PINK, YELLOW].forEach((c, n) => {
@@ -547,7 +667,7 @@ export const neonNightMarket: SceneDef = {
         solid(block(0.42, 0.3, 0.34), c, x, y, z, {ry, line: 0.8})
         for (const d of [-0.085, 0, 0.085]) solid(block(0.428, 0.022, 0.348), '#2a1466', x, y + d, z, {ry, outline: false, cast: false})
         solid(block(0.36, 0.02, 0.28), '#2a1466', x, y + 0.145, z, {ry, outline: false, cast: false})
-        for (let i = 0; i < 6; i++) solid(rod(0.022, 0.03, 0.09, 8), i % 2 ? '#7de0a8' : '#ffd07a', x + ((i % 3) - 1) * 0.11, y + 0.19, z + (i < 3 ? -0.065 : 0.065), {line: 0.4, cast: false})
+        for (let i = 0; i < 6; i++) bottle(x + ((i % 3) - 1) * 0.11, y + 0.1, z + (i < 3 ? -0.065 : 0.065), i % 2 ? '#3fb87a' : '#e8963a', '#fff0d0', 0.62, false)
       }
       for (const [x, z, seat] of [[-2.3, -0.35, PINK], [-2.3, -1.45, CYAN], [2.3, -1.5, LIME], [2.32, -0.5, YELLOW], [-2.3, -4.3, CYAN], [2.3, -4.4, ORANGE]] as const) {
         solid(rod(0.17, 0.16, 0.07, 16), seat, x, 0.5, z, {line: 0.7})
@@ -640,6 +760,9 @@ export const neonNightMarket: SceneDef = {
 
       // A bowl of noodles.
       const [bx, bz] = [0.7, 0.04]
+      k.foot(0.045, bx, 0.8, bz, {...o, line: 0.6})
+      k.foot(0.027, 0.97, 0.8, -0.13, {...o, line: 0.6})
+      k.foot([0.13, 0.09], -1.1, 0.8, -0.52, {...o, ry: 0.55, line: 0.5})
       solid(loft([[0.803, 0.045, 0.045], [0.812, 0.045, 0.045], [0.84, 0.082, 0.082], [0.885, 0.1, 0.1]], {power: 2, seg: 24, steps: 3}), '#fff0e0', bx, 0, bz, {...o, line: 0.6})
       solid(new THREE.TorusGeometry(0.1, 0.007, 6, 28), PINK, bx, 0.885, bz, {...quiet, rx: PI / 2, line: 0.3})
       solid(rod(0.093, 0.093, 0.004, 24), '#e88a3a', bx, 0.886, bz, flat)
@@ -688,15 +811,15 @@ export const neonNightMarket: SceneDef = {
       // A lit number on the chest and a towel round the neck.
       solid(block(0.125, 0.125, 0.02), YELLOW, 0.142, 1.2, 0.158, {...o, ry: 0.2, line: 0.5})
       k.add(face(cells.small(7), 0.108), signs, 0.1445, 1.2, 0.1695, {...o, ry: 0.2, outline: false})
-      solid(tube([[-0.125, 1.28, 0.16], [-0.115, 1.36, 0.13], [-0.075, 1.45, 0.02], [0, 1.465, -0.06], [0.075, 1.45, 0.02], [0.115, 1.36, 0.13], [0.12, 1.29, 0.158]], [0.03, 0.032, 0.032, 0.03, 0.032, 0.032, 0.03], 9, 4), '#fff0d8', 0, 0, 0, {...o, line: 0.5})
-      solid(rod(0.0325, 0.0325, 0.02, 12), PINK, -0.124, 1.3, 0.155, {...o, outline: false})
+      solid(tube([[-0.125, 1.28, 0.16], [-0.115, 1.36, 0.13], [-0.075, 1.45, 0.02], [0, 1.465, -0.06], [0.075, 1.45, 0.02], [0.115, 1.36, 0.13], [0.12, 1.29, 0.158]], [0.03, 0.032, 0.032, 0.03, 0.032, 0.032, 0.03], 18, 4), '#fff0d8', 0, 0, 0, {...o, line: 0.5})
+      solid(tube([[-0.1235, 1.298, 0.1545], [-0.1215, 1.314, 0.1485]], [0.0335, 0.034], 18, 2), PINK, 0, 0, 0, {...o, outline: false})
     }, body)
     // Short wide sleeves, with a glowing hem, on the arms that keep still.
     k.batch(() => {
       const o = {parent: arms}
       for (const s of [-1, 1]) {
         const at = (x: number, y: number, z: number): Vec => [s * x, y, z]
-        solid(tube([at(0.17, 1.35, -0.01), at(0.27, 1.31, 0), at(0.335, 1.18, 0.065), at(0.375, 1.09, 0.13)], [0.075, 0.098, 0.102, 0.108], 16, 5), '#1c9aa8', 0, 0, 0, o)
+        solid(tube([at(0.17, 1.35, -0.01), at(0.27, 1.31, 0), at(0.335, 1.18, 0.065), at(0.375, 1.09, 0.13)], [0.075, 0.098, 0.102, 0.108], 32, 10), '#1c9aa8', 0, 0, 0, o)
         const hem = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(s * 0.04, -0.09, 0.065).normalize())
         solid(new THREE.TorusGeometry(0.106, 0.02, 8, 26), PINK, s * 0.372, 1.095, 0.127, {...o, cast: false, line: 0.5}).quaternion.copy(hem)
         lit(new THREE.TorusGeometry(0.112, 0.008, 8, 26), CYAN, 1.6, s * 0.358, 1.125, 0.105, o).quaternion.copy(hem)
@@ -722,41 +845,68 @@ export const neonNightMarket: SceneDef = {
       return g
     })
 
-    // Two streams of people walk down one side of the alley, across behind the dealer and back up the other.
-    const walkers = ([
-      {coat: '#ffc52f', trim: PINK, skin: '#e8a884', hair: '#2a1466', umbrella: '#ff4fae'},
-      {coat: '#d83a8a', trim: '#fff0d8', skin: '#c98a64', hair: '#1c0a4a', hat: 'hood'},
-      {coat: '#2f9ab8', trim: YELLOW, skin: '#f0b890', hair: '#5a2a1a', umbrella: '#38d8f0'},
-      {coat: '#8a5af0', trim: LIME, skin: '#b87850', hair: '#1c0a4a', umbrella: '#ffd84a'},
-      {coat: '#58c23a', trim: PINK, skin: '#e8a884', hair: '#2a1466', hat: 'hood'},
-      {coat: '#ff7a4a', trim: CYAN, skin: '#e8a884', hair: '#e8d8ff', umbrella: '#a87aff'},
-      {coat: '#e8e0ff', trim: VIOLET, skin: '#c98a64', hair: '#1c0a4a', umbrella: '#ff8a3f'},
-      {coat: '#d83a5a', trim: YELLOW, skin: '#f0b890', hair: '#2a1466', umbrella: '#7df05a'},
-    ] as Look[]).map((look, i) => {
+    // People without umbrellas go round and round the alley, low enough to pass behind the dealer's
+    // shoulders. Umbrellas stand as high as his head and would break its outline, so they keep to the
+    // sides, and none is pink like his headphones.
+    const lane = (r: number, near: number, far: number, corner: number) =>
+      new THREE.Path()
+        .moveTo(-r, far + corner)
+        .lineTo(-r, near - corner)
+        .quadraticCurveTo(-r, near, -r + corner, near)
+        .lineTo(r - corner, near)
+        .quadraticCurveTo(r, near, r, near - corner)
+        .lineTo(r, far + corner)
+        .quadraticCurveTo(r, far, r - corner, far)
+        .lineTo(-r + corner, far)
+        .quadraticCurveTo(-r, far, -r, far + corner)
+    const loop = lane(1.1, -6.6, -11.4, 0.6)
+    const lap = loop.getLength()
+    const passer = (look: Look) => {
       const g = new THREE.Group()
       k.root.add(g)
       k.batch(() => person(tools, g, look), g)
-      const outer = i % 2 === 0
-      return {g, r: outer ? 2.0 : 1.2, way: outer ? 1 : -1, at: (i >> 1) * 0.25 + (outer ? 0.04 : 0.1), pace: 0.55 + (outer ? 0 : 0.12)}
+      return g
+    }
+    const walkers = ([
+      [0.05, {coat: '#ffc52f', trim: PINK, skin: '#e8a884', hair: '#2a1466', hat: 'hood'}],
+      [0.3, {coat: '#8a5af0', trim: LIME, skin: '#b87850', hair: '#1c0a4a', hat: 'hood'}],
+      [0.55, {coat: '#e8e0ff', trim: ORANGE, skin: '#c98a64', hair: '#1c0a4a', hat: 'cap'}],
+      [0.8, {coat: '#1c9a6a', trim: YELLOW, skin: '#f0b890', hair: '#5a2a1a'}],
+    ] as [number, Look][]).map(([at, look]) => ({g: passer(look), at}))
+    // Shoppers stroll between two stalls on their own side, stop to look at each, and stroll back.
+    const shoppers = ([
+      [-1, -8.8, -10.6, 0.1, {coat: '#d83a5a', trim: YELLOW, skin: '#f0b890', hair: '#2a1466', umbrella: '#ffd84a'}],
+      [1, -8.9, -10.7, 0.62, {coat: '#58c23a', trim: PINK, skin: '#e8a884', hair: '#e8d8ff', umbrella: '#a87aff'}],
+      [1, -12, -13.2, 0.3, {coat: '#e8e0ff', trim: VIOLET, skin: '#c98a64', hair: '#1c0a4a', umbrella: '#ff8a3f'}],
+      [-1, -11.9, -13.2, 0.75, {coat: '#2f9ab8', trim: YELLOW, skin: '#f0b890', hair: '#5a2a1a', umbrella: '#38d8f0'}],
+    ] as [number, number, number, number, Look][]).map(([s, near, far, at, look]) => ({g: passer(look), s, near, far, at}))
+    // Two people with umbrellas are choosing at the stalls, clear of the dealer on either side.
+    const waiting = ([
+      [-1.75, -6.5, -PI / 2 + 0.7, {coat: '#ff7a4a', trim: CYAN, skin: '#e8a884', hair: '#e8d8ff', umbrella: '#7df05a'}],
+      [1.95, -6.4, PI / 2 - 0.5, {coat: '#d83a8a', trim: YELLOW, skin: '#f0b890', hair: '#2a1466', umbrella: '#38c8f0'}],
+    ] as [number, number, number, Look][]).map(([x, z, turn, look]) => {
+      const g = passer(look)
+      g.position.set(x, 0, z)
+      return {g, turn}
     })
-    const [near, far] = [-6.6, -12.6]
     const walk = (time: number) => {
-      for (const {g, r, way, at, pace} of walkers) {
-        const straight = near - far
-        const round = 2 * straight + 2 * PI * r
-        let d = (((at * round + way * time * pace) % round) + round) % round
-        let [x, z, heading] = [0, 0, 0]
-        if (d < straight) [x, z, heading] = [-r, far + d, 0]
-        else if ((d -= straight) < PI * r) [x, z, heading] = [-Math.cos(d / r) * r, near + Math.sin(d / r) * r, d / r]
-        else if ((d -= PI * r) < straight) [x, z, heading] = [r, near - d, PI]
-        else {
-          d -= straight
-          ;[x, z, heading] = [Math.cos(d / r) * r, far - Math.sin(d / r) * r, PI + d / r]
-        }
-        const step = time * pace * 5.2 + at * 40
-        g.position.set(x, Math.abs(Math.sin(step)) * 0.035, z)
-        g.rotation.set(0, heading + (way < 0 ? PI : 0), Math.sin(step) * 0.035)
+      for (const {g, at} of walkers) {
+        const t = (at + (time * 0.6) / lap) % 1
+        const [spot, ahead] = [loop.getPoint(t), loop.getTangent(t)]
+        const step = time * 3.1 + at * 40
+        g.position.set(spot.x, Math.abs(Math.sin(step)) * 0.035, spot.y)
+        g.rotation.set(0, Math.atan2(ahead.x, ahead.y), Math.sin(step) * 0.035)
       }
+      const ease = THREE.MathUtils.smoothstep
+      for (const {g, s, near, far, at} of shoppers) {
+        const t = (at + time / 16) % 1
+        const z = far + (near - far) * (ease(t, 0, 0.35) - ease(t, 0.5, 0.85))
+        // Half a turn takes in the look at the stall: towards it, a pause, then on round.
+        const turn = ease(t, 0.35, 0.39) + ease(t, 0.46, 0.5) - ease(t, 0.85, 0.89) - ease(t, 0.96, 1)
+        g.position.set(s * 1.9, Math.abs(Math.sin(z * 5.2)) * 0.035, z)
+        g.rotation.set(0, (s * turn * PI) / 2, Math.sin(z * 5.2) * 0.035)
+      }
+      waiting.forEach(({g, turn}, i) => g.rotation.set(0, turn + Math.sin(time * 0.7 + i * 2) * 0.22, Math.sin(time * 1.3 + i) * 0.03))
     }
     walk(0)
 
@@ -766,6 +916,16 @@ export const neonNightMarket: SceneDef = {
     const px = (x: number) => ((x + wide / 2) / wide) * 2048
     const py = (z: number) => ((z - back) / long) * 2048
     const rough = mulberry32(41)
+    /** The outline of a puddle, in metres. */
+    const puddle = (c: CanvasRenderingContext2D, [x, z, rx, rz]: number[], bumps: number[], grow = 1, to = (u: number, v: number) => [px(u), py(v)]) => {
+      for (let a = 0; a < PI * 2; a += 0.08) {
+        const w = grow * (1 + 0.16 * Math.sin(a * 2 + bumps[0]) + 0.1 * Math.sin(a * 3 + bumps[1]))
+        c.lineTo(...(to(x + Math.cos(a) * rx * w, z + Math.sin(a) * rz * w) as [number, number]))
+      }
+      c.closePath()
+    }
+    /** The two that lie beside the table, in front of the nearest stalls, and catch their light. */
+    const pools: [number[], number[]][] = [[[-2.12, -0.42, 0.62, 0.95], [1.9, 4]], [[2.12, -0.42, 0.62, 0.95], [4.4, 1]]]
     const street = picture(2048, 2048, c => {
       c.fillStyle = '#38286e'
       c.fillRect(0, 0, 2048, 2048)
@@ -779,18 +939,20 @@ export const neonNightMarket: SceneDef = {
         row++
       }
       // Puddles: flat dark shapes with one pale rim.
-      for (let i = 0; i < 26; i++) {
-        const [x, y, r] = [px((rough() - 0.5) * 6.4), py(1.8 - rough() * 15), 50 + rough() * 110]
-        const bumps = Array.from({length: 4}, () => rough() * 6)
+      const water = (spot: number[], bumps: number[]) => {
         for (const [grow, color] of [[1.05, '#7a5fd0'], [1, '#241463']] as const) {
           c.fillStyle = color
           c.beginPath()
-          for (let a = 0; a < PI * 2; a += 0.1) {
-            const w = r * grow * (1 + 0.16 * Math.sin(a * 2 + bumps[0]) + 0.1 * Math.sin(a * 3 + bumps[1]))
-            c.lineTo(x + Math.cos(a) * w * 1.15, y + Math.sin(a) * w * 0.62)
-          }
+          puddle(c, spot, bumps, grow)
           c.fill()
         }
+      }
+      for (let i = 0; i < 26; i++) {
+        const [x, y, r] = [px((rough() - 0.5) * 6.4), py(1.8 - rough() * 15), 50 + rough() * 110]
+        const bumps = Array.from({length: 4}, () => rough() * 6)
+        const spot = [(x / 2048 - 0.5) * wide, back + (y / 2048) * long, (r * 1.15 * wide) / 2048, (r * 0.62 * long) / 2048]
+        if (pools.some(([[a, b]]) => Math.hypot(spot[0] - a, spot[1] - b) < 1.6)) continue
+        water(spot, bumps)
       }
       // Drains along both gutters.
       for (const x of [-2.55, 2.55]) for (const z of [-0.2, -3.3, -7]) {
@@ -811,6 +973,7 @@ export const neonNightMarket: SceneDef = {
         // Reflections of the highest signs would fall under the table, where they only look like spots.
         const [from, to] = [Math.max(0.27, hit(high * 1.35)), hit(low)]
         if (to <= from) continue
+        if (Math.hypot(x, z - EYE[2]) * to < 3.9) continue // Close by: drawn below, on the pools.
         const count = Math.ceil((Math.hypot(x, z - EYE[2]) * (to - from)) / 0.115)
         c.fillStyle = new THREE.Color(color).getStyle()
         for (let i = 0; i < count; i++) {
@@ -840,6 +1003,78 @@ export const neonNightMarket: SceneDef = {
     })
     const water = new THREE.MeshBasicMaterial({map: gleam, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false})
     k.add(new THREE.PlaneGeometry(wide, long), water, 0, 0.006, back + long / 2, {rx: -PI / 2, outline: false, cast: false})
+
+    // The two pools beside the table are seen from a step away, so each has a sharper picture of its own:
+    // the water, and on it the light of the stall.
+    const [across, along] = [1.75, 2.5]
+    for (const [spot, bumps] of pools) {
+      const [x0, z0] = [spot[0] - across / 2, spot[1] - along / 2]
+      const to = (x: number, z: number) => [((x - x0) / across) * 1024, ((z - z0) / along) * 1536]
+      const lay = (mat: THREE.Material, y: number) => k.add(new THREE.PlaneGeometry(across, along), mat, spot[0], y, spot[1], {rx: -PI / 2, outline: false, cast: false})
+      const surface = picture(1024, 1536, c => {
+        for (const [grow, color] of [[1.04, '#7a5fd0'], [1, '#241463']] as const) {
+          c.fillStyle = color
+          c.beginPath()
+          puddle(c, spot, bumps, grow, to)
+          c.fill()
+        }
+        // The drain the pool is standing over.
+        const bar = (x: number, z: number, w: number, d: number) => {
+          const [[u, v], [u2, v2]] = [to(x, z), to(x + w, z + d)]
+          c.fillRect(u, v, u2 - u, v2 - v)
+        }
+        const gutter = Math.sign(spot[0]) * 2.55
+        c.fillStyle = '#8a72d8'
+        bar(gutter - 0.173, -0.478, 0.346, 0.556)
+        c.fillStyle = '#1c0a4a'
+        for (let i = 0; i < 5; i++) bar(gutter - 0.142 + i * 0.061, -0.423, 0.036, 0.446)
+      })
+      const pond = k.mat('#ffffff', {map: surface})
+      pond.transparent = true
+      pond.depthWrite = false
+      lay(pond, 0.004).renderOrder = -2
+      const light = picture(1024, 1536, c => {
+        c.fillStyle = '#000000'
+        c.fillRect(0, 0, 1024, 1536)
+        c.beginPath()
+        puddle(c, spot, bumps, 1, to)
+        c.clip()
+        const [ox, oy] = to(0, 0)
+        c.setTransform(1024 / across, 0, 0, 1536 / along, ox, oy)
+        // Ripples run a light together into one column with a pale core. It is brightest under the stall, and
+        // breaks up and fades towards the player.
+        for (const {x, z, low, high, w, c: color} of shine) {
+          if (x * spot[0] < 0 || z < -2 || Math.abs(x) > 3) continue
+          const [near, far] = [EYE[1] / (EYE[1] + high), EYE[1] / (EYE[1] + low)]
+          const full = Math.hypot(x, z - EYE[2])
+          const turn = Math.atan2(x, EYE[2] - z)
+          for (const [a, b, size, power] of [[0, 0.55, 1, 0.62], [0.6, 0.79, 0.74, 0.4], [0.85, 0.96, 0.45, 0.28]]) {
+            const count = Math.ceil(((b - a) * (far - near) * full) / 0.006)
+            // A faint core must stay coloured, or it turns grey on the dark water.
+            const core = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), power * 0.85).multiplyScalar(1.25)
+            for (const [part, shade] of [[1, new THREE.Color(color)], [0.4, core]] as const) {
+              if (part < 1 && power < 0.3) continue
+              c.fillStyle = shade.multiplyScalar(power).getStyle()
+              const sides = [-1, 1].map(side =>
+                Array.from({length: count + 1}, (_, i): [number, number] => {
+                  const t = far - (a + ((b - a) * i) / count) * (far - near)
+                  const run = (far - t) * full
+                  // Both edges wave, each in its own time; the ends close to a point.
+                  const wave = 0.74 + 0.2 * Math.sin(run * 62 + side * 0.9 + z * 3) + 0.1 * Math.sin(run * 27 + side * 2)
+                  const half = w * 0.4 * size * part * wave * Math.min(1, Math.sqrt(Math.min(i, count - i) / 5))
+                  const off = side * half + Math.sin(run * 21 + z * 5) * 0.03
+                  return [x * t + Math.cos(turn) * off, EYE[2] + (z - EYE[2]) * t + Math.sin(turn) * off]
+                }),
+              )
+              c.beginPath()
+              for (const [u, v] of [...sides[0], ...sides[1].reverse()]) c.lineTo(u, v)
+              c.fill()
+            }
+          }
+        }
+      })
+      lay(new THREE.MeshBasicMaterial({map: light, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false}), 0.008)
+    }
 
     // --- Rain, ripples and steam ---
 

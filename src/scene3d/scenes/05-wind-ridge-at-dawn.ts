@@ -188,6 +188,11 @@ const distance = (k: Kit) => {
 
 // --- The hilltop -----------------------------------------------------------------
 
+const LAWN = '#7da564'
+/** The deeper green in the lawn. It stays well short of a cast shadow, so that only real shadows look like one. */
+const SHADY = '#749c5c'
+
+/** Builds the ground. The answer is a function that gives the colour of the lawn at a spot. */
 const hilltop = (k: Kit) => {
   const [rings, spokes] = [64, 144]
   const positions: number[] = [EYE[0], 0, EYE[2]]
@@ -202,18 +207,27 @@ const hilltop = (k: Kit) => {
     }
   }
   const o = {outline: false, cast: false}
-  k.add(shapeOf(positions, index), '#7da564', 0, 0, 0, o)
+  k.add(shapeOf(positions, index), LAWN, 0, 0, 0, o)
 
   // Blots of other greens lie just over the ground, so their edges are as crisp as the shadows.
+  const blots: {c: Col; lift: number; holds: (x: number, z: number) => boolean}[] = []
   const blot = (c: Col, x: number, z: number, wide: number, deep: number, lift: number, turn: number) => {
     const at: number[] = [x, height(x, z) + lift, z]
     const tri: number[] = []
     const [round, out] = [44, 4]
     const seed = k.rand() * 9
+    const edgeAt = (a: number) => 1 + Math.sin(a * 3 + seed) * 0.16 + Math.sin(a * 5 + seed * 2) * 0.11 + Math.sin(a * 11 + seed) * 0.05
+    // The table's shadow falls here. A second green inside it would look like a second shadow.
+    if (Math.hypot(x + 1.13, z - 1.28) < 1.3 + wide * 1.3) return
+    blots.push({c, lift, holds: (px, pz) => {
+      const [dx, dz] = [px - x, pz - z]
+      const [u, v] = [(dx * Math.cos(turn) + dz * Math.sin(turn)) / wide, (dz * Math.cos(turn) - dx * Math.sin(turn)) / deep]
+      return Math.hypot(u, v) < edgeAt(Math.atan2(v, u))
+    }})
     for (let r = 1; r <= out; r++) {
       for (let i = 0; i < round; i++) {
         const a = (i / round) * PI * 2
-        const edge = 1 + Math.sin(a * 3 + seed) * 0.16 + Math.sin(a * 5 + seed * 2) * 0.11 + Math.sin(a * 11 + seed) * 0.05
+        const edge = edgeAt(a)
         const [u, v] = [(Math.cos(a) * wide * edge * r) / out, (Math.sin(a) * deep * edge * r) / out]
         const [px, pz] = [x + u * Math.cos(turn) - v * Math.sin(turn), z + u * Math.sin(turn) + v * Math.cos(turn)]
         at.push(px, height(px, pz) + lift, pz)
@@ -226,10 +240,10 @@ const hilltop = (k: Kit) => {
   }
   for (let i = 0; i < 46; i++) {
     const [x, z] = spot((k.rand() - 0.5) * 200, 1.6 + k.rand() * 8)
-    blot(i % 2 ? '#94b566' : '#638f63', x, z, 0.5 + k.rand() * 1.1, 0.25 + k.rand() * 0.5, 0.008 + (i % 8) * 0.0012, -0.4 + k.rand() * 0.5)
+    blot(i % 2 ? '#94b566' : SHADY, x, z, 0.5 + k.rand() * 1.1, 0.25 + k.rand() * 0.5, 0.008 + (i % 8) * 0.0012, -0.4 + k.rand() * 0.5)
   }
   const near: [number, number, number, number, number][] = [[-1.5, 0.35, 0.5, 0.26, 0], [-0.75, 0.75, 0.5, 0.2, 1], [0.7, 0.8, 0.46, 0.2, 0], [1.5, 0.15, 0.36, 0.5, 1], [-2.1, -0.9, 0.7, 0.36, 1], [0, 0.35, 0.36, 0.14, 0]]
-  for (const [x, z, wide, deep, tone] of near) blot(tone ? '#94b566' : '#638f63', x, z, wide, deep, 0.019, -0.2)
+  for (const [x, z, wide, deep, tone] of near) blot(tone ? '#94b566' : SHADY, x, z, wide, deep, 0.019, -0.2)
 
   // The path: a worn strip, with a paler tread down the middle and a few flat stones.
   for (const [c, half, lift] of [['#a98a68', 0.34, 0.024], ['#c8a67e', 0.2, 0.03]] as const) {
@@ -257,6 +271,8 @@ const hilltop = (k: Kit) => {
     const [x, z] = [p.x + (k.rand() - 0.5) * 0.9, p.z + (k.rand() - 0.5) * 0.4]
     stone(k, x, z, 0.03 + k.rand() * 0.05, i % 2 ? '#b8aab0' : '#9a8f9e', 0.5)
   }
+  blots.sort((a, b) => b.lift - a.lift)
+  return (x: number, z: number): Col => blots.find(b => b.holds(x, z))?.c ?? LAWN
 }
 
 const stone = (k: Kit, x: number, z: number, r: number, c: Col, line = 0.8) => {
@@ -294,6 +310,19 @@ class Meadow {
     this.tri([c, d, e], tip)
   }
 
+  /** A blade seen from above: it starts as a point, is broadest a third of the way up and leans well over. */
+  leaf(x: number, z: number, h: number, w: number, dx: number, dz: number, root: THREE.Color, tip: THREE.Color) {
+    const y = height(x, z) - 0.004
+    const long = Math.hypot(dx, dz) || 1
+    const point = (t: number, side: number): [Vec, number] => {
+      const out = h * t ** 1.5
+      return [[x + dx * out - (dz / long) * w * side, y + h * t * (1 - 0.25 * t), z + dz * out + (dx / long) * w * side], h * 0.16 * t * t]
+    }
+    const [a, b, c, d] = [point(0, 0), point(0.38, -0.5), point(0.38, 0.5), point(1, 0)]
+    this.tri([a, b, c], root)
+    this.tri([b, d, c], tip)
+  }
+
   build(k: Kit) {
     const geometry = new THREE.BufferGeometry()
     const count = this.at.length / 3
@@ -325,12 +354,23 @@ class Meadow {
   }
 }
 
-const grass = (k: Kit, meadow: Meadow) => {
+const grass = (k: Kit, meadow: Meadow, lawnAt: (x: number, z: number) => Col) => {
   const roots = ['#5d8a5e', '#6c9860', '#7da564'].map(c => new THREE.Color(c))
   const tips = ['#a3bf68', '#b5c870', '#86b06a', '#c8cc78'].map(c => new THREE.Color(c))
   const tuft = (x: number, z: number, size: number) => {
     if (onPath(x, z) || Math.hypot(x, z - EYE[2]) < 0.95 || Math.hypot(x, z + 0.4) < 0.45) return
     const [root, tip] = [roots[Math.floor(k.rand() * 3)], tips[Math.floor(k.rand() * 4)]]
+    if (Math.hypot(x, z - EYE[2]) < 3.4) {
+      // The player looks down on these. Their blades fan out from one spot and take the colour of the ground there.
+      const lawn = new THREE.Color(lawnAt(x, z))
+      const [low, high] = [lawn.clone().lerp(tip, 0.25), lawn.lerp(tip, 0.72)]
+      for (let i = 0; i < 7; i++) {
+        const [a, out] = [(i / 7) * PI * 2 + k.rand() * 0.6, 0.12 + k.rand() * 0.24]
+        const h = size * (0.65 + k.rand() * 0.55)
+        meadow.leaf(x, z, h, 0.013 + size * 0.055, Math.cos(a) * out + WIND.x * 0.5, Math.sin(a) * out * 0.8 + WIND.z * 0.5, low, high)
+      }
+      return
+    }
     for (let i = 0; i < 6; i++) {
       const h = size * (0.6 + k.rand() * 0.6)
       meadow.blade(x + (k.rand() - 0.5) * size * 0.5, z + (k.rand() - 0.5) * size * 0.4, h, 0.02 + size * 0.085, (k.rand() - 0.5) * 1.2, 0.12 + k.rand() * 0.42, root, tip)
@@ -641,9 +681,17 @@ const hut = (k: Kit) => {
   const o = {parent: g}
   k.batch(() => {
     k.rbox(2.5, 0.22, 2, '#a89dae', 0, 0.05, 0, o)
-    k.box(2.2, 1.7, 1.7, '#e9dccb', 0, 1.0, 0, o)
-    for (let i = 0; i < 9; i++) k.box(0.02, 1.68, 0.02, '#c4aea4', -0.98 + i * 0.245, 1.0, 0.853, {...o, outline: false, cast: false})
-    for (const s of [-1.1, 1.1]) k.rbox(0.1, 1.74, 0.1, CREAM, s, 1.0, 0.84, {...o, line: 0.6})
+    // The walls are one solid whose top follows the slope of the roof, so no side is left open.
+    const under = (x: number) => 1.97 + x * Math.tan(0.2)
+    const walls = new THREE.Shape([[-1.1, 0.15], [1.1, 0.15], [1.1, under(1.1)], [-1.1, under(-1.1)]].map(([x, y]) => new THREE.Vector2(x, y)))
+    k.add(new THREE.ExtrudeGeometry(walls, {depth: 1.7, bevelEnabled: false}), '#e9dccb', 0, 0, -0.85, o)
+    const bead = (h: number, x: number, z: number) => k.box(0.02, h - 0.16, 0.02, '#c4aea4', x, (h + 0.16) / 2, z, {...o, outline: false, cast: false})
+    for (let i = 0; i < 9; i++) bead(under(-0.98 + i * 0.245), -0.98 + i * 0.245, 0.853)
+    for (let i = 0; i < 6; i++) bead(under(1.1), 1.103, -0.61 + i * 0.245)
+    for (const s of [-1.1, 1.1]) {
+      const h = under(s) - 0.14
+      for (const z of [-0.84, 0.84]) k.rbox(0.1, h, 0.1, CREAM, s, 0.13 + h / 2, z, {...o, line: 0.6})
+    }
     // A lean-to roof of ribbed sheet, low on the windward side.
     const roof = new THREE.Group()
     roof.position.set(0, 2.0, 0)
@@ -651,7 +699,6 @@ const hut = (k: Kit) => {
     g.add(roof)
     k.rbox(2.75, 0.09, 2.2, TEAL, 0, 0, 0, {parent: roof})
     for (let i = 0; i < 12; i++) k.rbox(0.05, 0.05, 2.22, '#2a9bb0', -1.25 + i * 0.227, 0.055, 0, {parent: roof, outline: false, cast: false})
-    k.add(shapeOf([-1.1, 1.8, 0.85, 1.1, 1.8, 0.85, 1.1, 2.2, 0.85], [0, 1, 2]), '#e9dccb', 0, 0, 0, {...o, outline: false, cast: false})
     k.rbox(1.1, 0.03, 0.7, '#3a3f78', -0.2, 0.2, 0.3, {parent: roof, rx: 0.35, line: 0.7})
     for (let i = 0; i < 3; i++) k.box(0.012, 0.004, 0.68, '#aeb4ee', -0.47 + i * 0.27, 0.218, 0.3, {parent: roof, rx: 0.35, outline: false, cast: false})
     // Door and window.
@@ -799,13 +846,15 @@ const dressDealer = (k: Kit) => {
     for (const s of [-1, 1]) {
       k.add(new THREE.TorusGeometry(0.041, 0.0115, 10, 24), BRASS, s * 0.053, 0.166, 0.184, {...o, rx: -0.32, ry: s * 0.24})
       const lens = k.add(new THREE.SphereGeometry(0.038, 16, 10), '#8fe0ea', s * 0.053, 0.166, 0.182, {...o, outline: false, rx: -0.32, ry: s * 0.24})
-      lens.scale.z = 0.35
+      lens.scale.z = 0.44
       k.add(tube([[s * 0.026, 0.172, 0.204], [s * 0.058, 0.186, 0.203]], [0.004, 0.0025], 6, 2), WHITE, 0, 0, 0, {...o, outline: false})
       k.add(tube([[s * 0.094, 0.16, 0.166], [s * 0.165, 0.152, 0.1], [s * 0.196, 0.142, 0]], [0.013, 0.013, 0.012], 8, 4), '#5a3a44', 0, 0, 0, o)
       // Cheeks pinched pink by the cold.
       const cheek = k.add(new THREE.SphereGeometry(1, 12, 8), '#e88a74', s * 0.092, -0.052, 0.128, {...o, outline: false, ry: s * 0.62})
       cheek.scale.set(0.021, 0.012, 0.005)
     }
+    // The cap's band sits a little proud, so that no hair comes through between it and the peak.
+    k.add(loft([[0.06, 0.187, 0.19], [0.12, 0.187, 0.193]], {power: 2, seg: 36}), '#12586a', 0, 0.004, 0, {...o, rx: -0.27})
     k.limb([-0.014, 0.166, 0.194], [0.014, 0.166, 0.194], 0.008, BRASS, o)
     // Hair blown out to the lee side.
     for (const [y, reach, drop] of [[0.03, 0.25, -0.02], [-0.045, 0.31, -0.035], [-0.115, 0.3, -0.03]]) {
@@ -882,12 +931,14 @@ const dressTable = (k: Kit) => {
     }
     // An enamel mug.
     const [x, z] = [0.63, 0.1]
+    k.foot(0.042, x, 0.8, z, {parent: table, line: 0.5})
     k.cyl(0.046, 0.042, 0.095, CREAM, x, 0.85, z, {...o, cast: true, seg: 24, line: 0.5})
     k.add(new THREE.TorusGeometry(0.046, 0.0045, 8, 26), TEAL, x, 0.8985, z, {...o, rx: PI / 2, line: 0.25})
     k.cyl(0.041, 0.041, 0.002, '#7a4a34', x, 0.8985, z, {...o, seg: 22, outline: false})
     k.add(new THREE.TorusGeometry(0.027, 0.0065, 8, 18), CREAM, x + 0.05, 0.85, z + 0.012, {...o, ry: -0.3, line: 0.4})
     k.cyl(0.0445, 0.0435, 0.014, TEAL, x, 0.835, z, {...o, seg: 24, outline: false})
     // The stand of a little wind gauge.
+    k.foot(0.05, 0.84, 0.8, -0.1, {parent: table, line: 0.5})
     k.cyl(0.04, 0.05, 0.022, TEAL, 0.84, 0.813, -0.1, {...o, cast: true, seg: 20, line: 0.5})
     k.cyl(0.0065, 0.0065, 0.13, BRASS, 0.84, 0.885, -0.1, {...o, seg: 8, line: 0.4})
   }, table)
@@ -913,40 +964,84 @@ export const windRidgeAtDawn: SceneDef = {
     chips: [CORAL, TEAL, GOLD, '#f6efdf', '#5a4a7a'], chipMark: '#fff6ea', shoe: '#7a5560', tray: WOOD,
     words: ['BLACKJACK', 'PAYS 3 TO 2'],
     paint: c => {
-      // Isobars streaming over the felt, and a compass rose round the bet with a rotor for its needle.
+      // Air streaming over the felt, parting round the compass that rings the bet.
+      const [middle, clear, ring] = [-150, 132, 102]
+      c.save()
+      // The words lie on plain cloth, so the streams stop at the lines that frame them.
+      c.beginPath()
+      c.rect(-1300, -1200, 2600, 2000)
+      for (const side of [-1, 1]) {
+        const [from, to] = [PI / 2 - side * 0.115, PI / 2 - side * 0.485]
+        c.moveTo(Math.cos(from) * 1276, Math.sin(from) * 1276 - 1350)
+        c.arc(0, -1350, 1276, from, to, side > 0)
+        c.arc(0, -1350, 1124, to, from, side < 0)
+        c.closePath()
+      }
+      c.clip('evenodd')
       c.strokeStyle = '#64a9b1'
       c.lineWidth = 9
-      for (let i = -9; i < 12; i++) {
+      for (let i = -9; i < 9; i++) {
+        const far = Math.abs(i + 0.5) * 88
         c.beginPath()
         for (let x = -1100; x <= 1100; x += 20) {
-          const near = Math.exp(-((x / 420) ** 2))
-          const y = i * 88 - 150 + Math.sin(x * 0.0042 + i * 0.35) * 46
-          c.lineTo(x, y + near * Math.sign(y + 150) * 120 * Math.exp(-(((y + 150) / 300) ** 2)))
+          // The streamline that runs `far` from the middle once it is well clear of the ring.
+          let [low, high] = [far, far + clear]
+          for (let n = 0; n < 14; n++) {
+            const d = (low + high) / 2
+            if (d * (1 - clear ** 2 / (x * x + d * d)) < far) low = d
+            else high = d
+          }
+          const swell = Math.sin(x * 0.0042 + i * 0.35) * 40 * (1 - Math.exp(-((x / 330) ** 2)))
+          c.lineTo(x, middle + Math.sign(i + 0.5) * low + swell)
         }
         c.stroke()
       }
-      c.fillStyle = '#3d818e'
+      c.restore()
+      // The compass is small enough to stand whole between the two words.
+      const deep = '#3d818e'
+      c.fillStyle = deep
       c.beginPath()
-      c.arc(0, -150, 292, 0, PI * 2)
+      c.arc(0, middle, ring, 0, PI * 2)
       c.fill()
-      c.strokeStyle = '#8fc6c6'
+      c.strokeStyle = c.fillStyle = '#a5d3cd'
       c.lineWidth = 5
-      for (const r of [292, 268]) (c.beginPath(), c.arc(0, -150, r, 0, PI * 2), c.stroke())
-      for (let i = 0; i < 48; i++) {
-        const a = (i / 48) * PI * 2
+      c.beginPath()
+      c.arc(0, middle, ring, 0, PI * 2)
+      c.stroke()
+      for (let i = 0; i < 32; i++) {
+        const a = (i / 32) * PI * 2
+        const at = (r: number, turn = 0): [number, number] => [Math.cos(a + turn) * r, middle + Math.sin(a + turn) * r]
         c.beginPath()
-        c.moveTo(Math.cos(a) * 268, -150 + Math.sin(a) * 268)
-        c.lineTo(Math.cos(a) * (i % 4 ? 254 : 236), -150 + Math.sin(a) * (i % 4 ? 254 : 236))
-        c.stroke()
+        if (i % 8) {
+          c.moveTo(...at(ring - 4))
+          c.lineTo(...at(ring - (i % 4 ? 12 : 18)))
+          c.stroke()
+        } else {
+          c.moveTo(...at(81))
+          c.lineTo(...at(ring, -0.09))
+          c.lineTo(...at(ring, 0.09))
+          c.fill()
+        }
       }
-      // Its blades come out from under the cards on either side.
-      c.fillStyle = '#a5d3cd'
-      drawRotor(c, 0, -150, 440, 0)
+      // A whole rotor on the open cloth at either side, drawn tall because the player sees it lying down.
+      for (const side of [-1, 1]) {
+        c.save()
+        c.translate(side * 455, -22)
+        c.scale(1, 1.25)
+        c.fillStyle = deep
+        c.beginPath()
+        c.arc(0, 0, 88, 0, PI * 2)
+        c.fill()
+        c.stroke()
+        c.fillStyle = '#a5d3cd'
+        drawRotor(c, 0, 0, 74, side * 0.3)
+        c.restore()
+      }
     },
   },
   dealer: {
-    head: 'human', hat: 'cap', skin: '#e0a57c', cloth: '#f4ecdc', accent: TEAL, hair: '#b0522f', eye: '#1f5a66',
-    outfit: 'coat', neck: 'none', expression: 'warm', hairStyle: 'bob', gloves: GOLD, shirt: CREAM, metal: BRASS,
+    head: 'human', hat: 'cap', skin: '#e0a57c', cloth: '#efe0c0', accent: TEAL, hair: '#b0522f', eye: '#1f5a66',
+    outfit: 'coat', neck: 'none', expression: 'warm', hairStyle: 'bob', gloves: GOLD, shirt: '#8ccbd0', metal: BRASS,
   },
   cardBack: '#1c7f97',
   cardArt: c => {
@@ -974,14 +1069,15 @@ export const windRidgeAtDawn: SceneDef = {
     distance(k)
 
     const meadow = new Meadow()
+    let lawnAt = (_x: number, _z: number): Col => LAWN
     k.batch(() => {
-      hilltop(k)
+      lawnAt = hilltop(k)
       flowers(k)
       fence(k, meadow)
       bentTree(k, meadow)
       for (const [x, z, r] of STONES) stone(k, x, z, r, k.rand() < 0.5 ? '#b1a3b4' : '#9a8da4')
     })
-    grass(k, meadow)
+    grass(k, meadow, lawnAt)
     meadow.build(k)
 
     // Each is placed by eye so that its whole rotor clears the frame, the dealer's head and the sun.

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
-import {loft, tube} from '../shapes.ts'
+import {CHEST, faceOf, sleeveOf} from '../dealer.ts'
+import {drape, loft, ribbon, tube} from '../shapes.ts'
 import {PI, base, ground} from './props.ts'
 
 // The idea: a dark, warm shelter looking out on pale wet green. Rain clouds in the batik manner
@@ -12,6 +13,7 @@ const TILE = '#9c604c'
 const CANE = '#d3b06c'
 const INDIGO = '#2f5068'
 const RUST = '#c65a38'
+const MOSS = '#66743c'
 const GLAZE = '#4f8f86'
 const LEAVES: Col[] = ['#4b9460', '#6cae5e', '#3f7f5a', '#93bd62']
 
@@ -154,13 +156,13 @@ const palm = (k: Kit, x: number, z: number, h: number, lean: number) => {
 
 // --- Rain --------------------------------------------------------------------
 
-type Streak = {x: number; y: number; z: number; long: number; wide: number}
+type Streak = {x: number; y: number; z: number; long: number; wide: number; /** The same width nearly all along: a thread, not a drop. */ even?: boolean}
 
 /** Streaks facing the eye, falling together and starting again `height` metres up. One draw, however many. */
 const falling = (k: Kit, streaks: Streak[], height: number, speed: number, lean: number, color: Col, opacity: number) => {
   const positions: number[] = []
   const index: number[] = []
-  for (const {x, y, z, long, wide} of streaks) {
+  for (const {x, y, z, long, wide, even} of streaks) {
     const away = Math.atan2(x - EYE.x, z - EYE.z)
     const [sx, sz] = [Math.cos(away) * wide, -Math.sin(away) * wide]
     // Twice, one above the other, so that starting again cannot be seen.
@@ -171,7 +173,11 @@ const falling = (k: Kit, streaks: Streak[], height: number, speed: number, lean:
       spot(long * 0.18, 1)
       spot(long, 0)
       spot(long * 0.18, -1)
-      index.push(at, at + 1, at + 2, at, at + 2, at + 3)
+      if (even) {
+        spot(long * 0.85, 0.7)
+        spot(long * 0.85, -0.7)
+        index.push(at, at + 1, at + 3, at + 3, at + 1, at + 4, at + 3, at + 4, at + 5, at + 5, at + 4, at + 2)
+      } else index.push(at, at + 1, at + 2, at, at + 2, at + 3)
     }
   }
   const geometry = new THREE.BufferGeometry()
@@ -210,7 +216,11 @@ const popping = (k: Kit, geometry: THREE.BufferGeometry, places: Vec[], beat: nu
   const still = new THREE.Quaternion()
   const at = new THREE.Vector3()
   const scale = new THREE.Vector3()
+  // Every other frame is enough for something this small and short-lived.
+  let odd = false
   k.tick(time => {
+    odd = !odd
+    if (!odd) return
     places.forEach((place, i) => {
       const t = (time / beat + i * 0.618) % 1
       matrix.compose(at.set(...place), still, scale.set(...size(t, i)))
@@ -232,14 +242,37 @@ const roof = (k: Kit) => {
   const front = (s: number, t: number): Vec => [s, EAVE.y + (RIDGE.y - EAVE.y) * t, EAVE.far + far * t]
   const side = (s: number, t: number, way: number): Vec => [way * (EAVE.x - (EAVE.x - RIDGE.x) * t), EAVE.y + (RIDGE.y - EAVE.y) * t, s]
 
+  // Light thrown up from the deck and the table keeps the middle of the roof, which no lantern reaches, from going black.
+  const bounced = (c: Col) => k.mat(c, {emissive: c, power: 0.2})
+
   // The undersides of the tiles.
   const face = (points: Vec[]) => {
     const shape = new THREE.BufferGeometry()
     shape.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3))
     shape.setIndex(points.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2])
     shape.computeVertexNormals()
-    k.add(shape, '#805848', 0, 0.09, 0, {outline: false, cast: false})
+    k.add(shape, bounced('#5e3d31'), 0, 0.1, 0, {outline: false, cast: false})
   }
+  // Rows of tiles seen from below, one course above the other, in two close tones.
+  const course = 11
+  const curved = new THREE.CylinderGeometry(0.082, 0.082, 1, 8, 1, true).rotateX(PI / 2)
+  const tiles = (count: number, spot: (n: number, t: number) => Vec, inside: (n: number, t: number) => boolean) => {
+    for (let n = 0; n < count; n++) {
+      for (let i = 0; i < course; i++) {
+        if (!inside(n, (i + 0.6) / course)) continue
+        const [p, q] = [new THREE.Vector3(...spot(n, i / course)), new THREE.Vector3(...spot(n, (i + 1) / course))]
+        const tile = k.add(curved, bounced((n * 5 + i * 3) % 7 < 3 ? '#7d4a3a' : '#8d5644'), 0, 0, 0, {outline: false, cast: false})
+        tile.position.copy(p).add(q).multiplyScalar(0.5)
+        tile.position.y += 0.16
+        tile.lookAt(q.setY(q.y + 0.16))
+        tile.scale.z = p.distanceTo(new THREE.Vector3(...spot(n, (i + 1) / course)))
+      }
+    }
+  }
+  const across = Math.floor((EAVE.x * 2) / PITCH) + 1
+  tiles(across, (n, t) => front(-EAVE.x + n * PITCH, t), (n, t) => Math.abs(-EAVE.x + n * PITCH) < EAVE.x - (EAVE.x - RIDGE.x) * t)
+  const reachOf = (z: number) => (z < RIDGE.z ? (z - EAVE.far) / far : (EAVE.near - z) / (EAVE.near - RIDGE.z))
+  for (const way of [-1, 1]) tiles(27, (n, t) => side(EAVE.far + n * PITCH, t, way), (n, t) => reachOf(EAVE.far + n * PITCH) > t)
   const [a, b, c, d]: Vec[] = [[-EAVE.x, EAVE.y, EAVE.far], [EAVE.x, EAVE.y, EAVE.far], [EAVE.x, EAVE.y, EAVE.near], [-EAVE.x, EAVE.y, EAVE.near]]
   const [left, right]: Vec[] = [[-RIDGE.x, RIDGE.y, RIDGE.z], [RIDGE.x, RIDGE.y, RIDGE.z]]
   face([a, b, right, left])
@@ -249,7 +282,7 @@ const roof = (k: Kit) => {
 
   const pole = (from: Vec, to: Vec, w: number, h: number, color: Col, line = 0.8) => {
     const [p, q] = [new THREE.Vector3(...from), new THREE.Vector3(...to)]
-    const beam = k.box(w, h, p.distanceTo(q), color, 0, 0, 0, {...quiet, line})
+    const beam = k.box(w, h, p.distanceTo(q), bounced(color), 0, 0, 0, {...quiet, line})
     beam.position.copy(p).add(q).multiplyScalar(0.5)
     beam.lookAt(q)
   }
@@ -260,7 +293,7 @@ const roof = (k: Kit) => {
   }
   for (const way of [-1, 1]) {
     for (let z = EAVE.far + 0.5; z < 2; z += 0.6) {
-      const t = z < RIDGE.z ? (z - EAVE.far) / far : (EAVE.near - z) / (EAVE.near - RIDGE.z)
+      const t = reachOf(z)
       pole(side(z, 0, way), side(z, t, way), 0.07, 0.13, TEAK)
     }
     pole([way * EAVE.x, EAVE.y, EAVE.far], [way * RIDGE.x, RIDGE.y, RIDGE.z], 0.1, 0.15, '#96694a')
@@ -301,7 +334,7 @@ const deck = (k: Kit) => {
   const flat = {outline: false, cast: false}
   // Dark joists show in the gaps between the boards.
   k.box(9.4, 0.3, 8.2, '#33241c', 0, -0.18, -0.55, flat)
-  const boards: Col[] = ['#96603c', '#87553a', '#a06a42']
+  const boards: Col[] = ['#7f5138', '#734836', '#89593b']
   for (let i = 0; i < 31; i++) {
     const x = -4.5 + i * 0.3
     const cut = -3 + ((i * 1.7) % 4.5)
@@ -367,7 +400,7 @@ const contactShade = (k: Kit) => {
       }),
     )
   const posts = [-4.2, 4.2].flatMap(x => [-4.3, -0.7, 2.9].map(z => patch(x, z, 0.32, 0.32, 4)))
-  const shapes = [patch(0.06, -0.38, 1.32, 0.86, 5), patch(-1.75, -3.8, 0.33, 0.3), patch(1.85, -3.8, 0.3, 0.27), patch(3.42, -2.55, 0.34, 1.02, 5), patch(-3.0, -2.72, 0.62, 0.2), ...posts]
+  const shapes = [patch(0, -0.4, 1.2, 0.8, 14), patch(-1.75, -3.8, 0.33, 0.3), patch(1.85, -3.8, 0.3, 0.27), patch(3.42, -2.55, 0.34, 1.02, 5), patch(-3.0, -2.72, 0.62, 0.2), patch(-3.62, -0.02, 0.32, 0.29), ...posts]
   k.add(new THREE.ShapeGeometry(shapes), k.glow('#1c1712', 1, {opacity: 0.42}), 0, 0.034, 0, {rx: -PI / 2})
 }
 
@@ -435,6 +468,10 @@ const belongings = (k: Kit) => {
   k.ball(0.01, '#b0604c', 0, -0.004, 0.088, {...c, outline: false})
   k.add(tube([[0.12, 0.56, -0.62], [-0.08, 0.55, -0.68], [-0.17, 0.55, -0.5], [-0.17, 0.555, -0.36]], [0.03, 0.03, 0.028, 0.02], 8), '#f0dcc0', 0, 0, 0, {...b, line: 0.5})
   for (let i = 0; i < 3; i++) k.box(0.13, 0.012, 0.022, '#9c5a2c', 0.03, 0.694 - Math.abs(i - 1) * 0.008, -0.58 + i * 0.07, {...b, outline: false, cast: false})
+  // A water jar with a wooden lid beside the left post.
+  jar(k, -3.62, 0, -0.02, 0.9, '#8a6048')
+  k.cyl(0.2, 0.2, 0.035, '#b07d50', -3.62, 0.555, -0.02, {line: 0.6})
+  k.cyl(0.04, 0.028, 0.045, DARK_TEAK, -3.62, 0.59, -0.02, {line: 0.5, seg: 12})
   // Sandals taken off at the edge of the mat.
   for (const x of [-3.35, -3.15]) {
     k.rbox(0.11, 0.03, 0.27, CANE, x, 0.03, -1.3, {ry: 0.2, line: 0.5})
@@ -661,40 +698,159 @@ const hills = (k: Kit) => {
 
 // --- The dealer's and the table's own things -------------------------------------
 
-const dressDealer = (k: Kit) => {
-  const {body, head, arms} = k.dealer!
-  // A rain cape of palm fibre: two tiers of overlapping strips under a plaited collar.
-  k.batch(() => {
-    const o = {parent: body, line: 0.45}
-    const fibres: Col[] = ['#a98a50', '#c0a062', '#927340']
-    for (const [tier, count, top, w, d, out] of [[0, 34, 1.33, 0.3, 0.19, 0.5], [1, 28, 1.415, 0.2, 0.145, 0.9]] as const) {
-      for (let i = 0; i < count; i++) {
-        const a = ((i + tier * 0.5) / count) * PI * 2
-        const [s, c] = [Math.sin(a), Math.cos(a)]
-        // Open in front, where the robe crosses.
-        if (c > 0.92) continue
-        const long = (tier ? 0.19 : 0.27) + ((i * 7) % 5) * 0.007
-        const strip = k.add(loft([[-long, 0.012, 0.004], [-long * 0.8, 0.036, 0.008], [0, 0.03, 0.01]], {power: 3, seg: 8, steps: 1}), fibres[(i + tier) % 3], s * w, top, c * d, {...o, cast: false})
-        // It lies steep on the chest and spreads over the shoulders.
-        strip.rotation.set(-out * (0.3 + Math.abs(s) * 0.7), a, 0, 'YXZ')
+/** The robe's cloth: moss green with small rain clouds printed on it. It repeats. */
+const batik = (): THREE.CanvasTexture => {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 512
+  const c = canvas.getContext('2d')!
+  c.fillStyle = MOSS
+  c.fillRect(0, 0, 512, 512)
+  const tones = ['#a3aa62', '#55632f', '#a3aa62']
+  cloud(c, 135, 120, 78, tones)
+  cloud(c, 385, 375, 78, tones, -1)
+  c.strokeStyle = '#a3aa62'
+  c.lineWidth = 9
+  c.lineCap = 'round'
+  c.beginPath()
+  for (const [x, y] of [[85, 190], [135, 205], [185, 190], [335, 445], [385, 460], [435, 445]]) (c.moveTo(x + 4, y), c.lineTo(x - 4, y + 30))
+  c.stroke()
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.anisotropy = 4
+  return map
+}
+
+/** Lays a repeating picture over a shape flat towards the seat, so that the clouds keep their form on a sleeve. */
+const printed = (geometry: THREE.BufferGeometry, size: number, shift = 0): THREE.BufferGeometry => {
+  const {position} = geometry.attributes
+  const uv = new Float32Array(position.count * 2)
+  for (let i = 0; i < position.count; i++) {
+    uv[i * 2] = position.getX(i) / size + shift
+    uv[i * 2 + 1] = (position.getY(i) * 0.98 - position.getZ(i) * 0.17) / size
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  return geometry
+}
+
+/** The rain cape's form from the neck to the hem: height, half width and half depth. */
+const CAPE: Vec[] = [[1.455, 0.118, 0.114], [1.425, 0.175, 0.14], [1.38, 0.262, 0.16], [1.325, 0.342, 0.176], [1.255, 0.398, 0.188], [1.18, 0.424, 0.196]]
+
+/** A point on the cape: `a` turns from the front towards +x, `t` runs from the neck (0) to the hem (1). */
+const onCape = (a: number, t: number, lift: number): Vec => {
+  const at = Math.max(0, t) * (CAPE.length - 1)
+  const i = Math.min(CAPE.length - 2, Math.floor(at))
+  const [y, w, d] = CAPE[i].map((v, n) => v + (CAPE[i + 1][n] - v) * (at - i))
+  const [s, c] = [Math.sin(a), Math.cos(a)]
+  const x = Math.sign(s) * Math.abs(s) ** 0.8 * w
+  // It hangs lower at the sides, over the arms.
+  const sag = 0.05 * Math.min(1, Math.abs(x) / 0.38) ** 2 * Math.min(1, Math.max(0, (1.42 - y) / 0.16))
+  return [x + s * lift, y - sag + lift * 0.4, Math.sign(c) * Math.abs(c) ** 0.8 * d + c * lift]
+}
+
+/** One tier of palm fibre: a thin sheet round the shoulders whose hem is cut into hanging points. `short` lifts the hem over the arms. */
+const tier = (k: Kit, parent: THREE.Object3D, from: number, to: number, teeth: number, gap: number, lift: number, colors: Col[], short = 0) => {
+  const rows = 7
+  // Evenly spaced round the shoulders, by length and not by angle, so that the strands in front are no wider than the rest.
+  const walk = [0]
+  const angle = (i: number) => gap + (i / 400) * (PI * 2 - gap * 2)
+  for (let i = 1; i <= 400; i++) {
+    const [p, q] = [onCape(angle(i - 1), 0.6, 0), onCape(angle(i), 0.6, 0)]
+    walk.push(walk[i - 1] + Math.hypot(q[0] - p[0], q[2] - p[2]))
+  }
+  const turns = Array.from({length: teeth * 2 + 1}, (_, c) => angle(Math.max(0, walk.findIndex(far => far >= (walk[400] * c) / (teeth * 2) - 1e-9))))
+  const turn = (c: number) => turns[c]
+  // At the sides the points are seen edge on, where long ones would run together into black.
+  const hems = Array.from({length: teeth * 2 + 1}, (_, c) => to - short * Math.abs(Math.sin(turn(c))) ** 4 + (c % 2 ? (0.13 + ((c * 7) % 5) * 0.016) * (1 - 0.65 * Math.abs(Math.sin(turn(c))) ** 6) : 0))
+  const at = (r: number, c: number, out: number): Vec => {
+    const down = r / rows
+    return onCape(turn(c), from + (hems[c] - from) * down, lift * (0.35 + 0.65 * down) + out)
+  }
+  const sheet = (parts: [from: number, to: number][], closed: boolean, out = 0) => {
+    const positions: number[] = []
+    const index: number[] = []
+    // Each side has corners of its own, which keeps the edges sharp for the ink.
+    const face = (n: number, m: number, p: (i: number, j: number) => Vec) => {
+      const start = positions.length / 3
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) positions.push(...p(i, j))
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < m; j++) {
+          const a = start + i * (m + 1) + j
+          index.push(a, a + m + 1, a + 1, a + 1, a + m + 1, a + m + 2)
+        }
       }
     }
-    k.add(new THREE.TorusGeometry(0.115, 0.026, 8, 28), RUST, 0, 1.44, 0.004, {...o, rx: PI / 2 + 0.12, line: 0.5}).scale.set(1.15, 1, 1)
-    // Ties of the cape, with two wooden beads.
-    for (const side of [-1, 1]) {
-      k.add(tube([[side * 0.05, 1.42, 0.12], [side * 0.05, 1.34, 0.165], [side * 0.035, 1.25, 0.175]], [0.008, 0.007, 0.007], 6), CANE, 0, 0, 0, {...o, cast: false, line: 0.3})
-      k.ball(0.016, '#e8d4a4', side * 0.035, 1.24, 0.178, {...o, cast: false, line: 0.35})
+    for (const [first, last] of parts) face(rows, last - first, (i, j) => at(i, first + j, out))
+    if (closed) {
+      const last = teeth * 2
+      const back = -0.004
+      face(rows, last, (i, j) => at(i, last - j, back))
+      face(1, last, (i, j) => at(rows, j, i ? back : 0))
+      if (gap) {
+        face(rows, 1, (i, j) => at(i, 0, j ? 0 : back))
+        face(rows, 1, (i, j) => at(i, last, j ? back : 0))
+      }
     }
-  }, body)
-  // The wide sleeves are open at the end, so give them a dark inside.
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(index)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+  k.add(sheet([[0, teeth * 2]], true), colors[0], 0, 0, 0, {parent, line: 0.3})
+  // Some strands are darker or paler than the rest. They have no ink, or the cape would turn black.
+  for (const tone of [1, 2]) {
+    const some = Array.from({length: teeth}, (_, i) => i).filter(i => (i * 7 + tone * 2) % 5 < 1 + (tone % 2))
+    k.add(sheet(some.map(i => [i * 2, i * 2 + 2]), false, 0.0022), colors[tone], 0, 0, 0, {parent, outline: false, cast: false})
+  }
+}
+
+const dressDealer = (k: Kit) => {
+  const {body, head, arms} = k.dealer!
+  // The printed cloth lies just over the plain robe.
+  const cloth = k.mat('#ffffff', {map: batik()})
+  const over = {outline: false, cast: false}
   k.batch(() => {
-    for (const side of [-1, 1]) k.cyl(0.064, 0.064, 0.03, '#27404f', side * 0.44, 0.896, 0.749, {parent: arms, rx: PI / 2 + 0.12, seg: 20, outline: false, cast: false})
+    k.add(printed(loft(CHEST.map(([y, w, d, z = 0]) => [y, w + 0.0025, d + 0.0025, z]), {power: 2.5}), 0.3), cloth, 0, 0, 0, {...over, parent: body})
+  }, body)
+  k.batch(() => {
+    const {path, radii} = sleeveOf(k.def.dealer)
+    for (const side of [-1, 1]) k.add(printed(tube(path.map(([x, y, z]) => [x * side, y, z]), radii.map(r => r + 0.0025), 16, 6, true), 0.3, side * 0.18), cloth, 0, 0, 0, {...over, parent: arms})
   }, arms)
+
+  // A rain cape of palm fibre: three tiers that hang one over the other, open below the breast.
+  k.batch(() => {
+    const straw: Col[] = ['#c3a05a', '#a5834a', '#d6b974']
+    tier(k, body, 0.5, 0.9, 56, 0.27, 0.012, ['#ad8b4e', '#927340', '#c3a05a'], 0.12)
+    tier(k, body, 0.24, 0.6, 52, 0.17, 0.02, straw)
+    tier(k, body, 0, 0.29, 44, 0.2, 0.028, ['#d0b06a', '#b3914f', '#e0c684'])
+    const o = {parent: body, line: 0.45}
+    k.add(new THREE.TorusGeometry(0.115, 0.026, 8, 28), '#a5834a', 0, 1.452, 0.004, {...o, rx: PI / 2 + 0.12, line: 0.5}).scale.set(1.15, 1, 1)
+  }, body)
+
+  // A long white beard: locks that start along the cheeks and run together in a point below the chin.
   k.batch(() => {
     const o = {parent: head, cast: false}
-    // The cord under the chin.
-    for (const side of [-1, 1]) k.add(tube([[side * 0.175, 0.13, 0.03], [side * 0.165, -0.06, 0.055], [side * 0.1, -0.17, 0.07], [0, -0.215, 0.075]], [0.007, 0.007, 0.007, 0.007], 6), RUST, 0, 0, 0, {...o, line: 0.3})
-    k.ball(0.017, '#e8d4a4', 0, -0.222, 0.082, {...o, line: 0.35})
+    const face = faceOf()
+    const out = (at: THREE.Vector3) => new THREE.Vector3(at.x, 0, at.z + 0.04).normalize()
+    k.add(loft([[-0.29, 0.008, 0.008, 0.142], [-0.24, 0.034, 0.024, 0.122], [-0.18, 0.08, 0.05, 0.085], [-0.125, 0.112, 0.06, 0.06]], {power: 2.2}), '#a3a298', 0, 0, 0, {...o, line: 0.4})
+    // What grows on the cheeks, in one piece: its upper edge curves from the temples to just under the lip.
+    const cheek: [y: number, inner: number, outer: number][] = [[-0.175, -0.002, 0.075], [-0.15, -0.002, 0.103], [-0.134, 0.002, 0.117], [-0.126, 0.03, 0.123], [-0.108, 0.064, 0.133], [-0.08, 0.092, 0.143], [-0.045, 0.114, 0.15], [0.0, 0.132, 0.156], [0.05, 0.143, 0.158]]
+    const near = (x: number, y: number) => face(x, Math.max(y, -0.12))
+    for (const way of [-1, 1]) k.add(drape(near, cheek.map(([y, l, r]) => way > 0 ? [y, l, r] : [y, -r, -l]), 0.009, 0.012), '#c6c5ba', 0, 0, 0, {...o, line: 0.35})
+    // The locks start as points inside it, so that only their ends stand apart.
+    const locks: [points: [number, number][], widths: number[], lift: number][] = [
+      [[[0.138, -0.03], [0.128, -0.09], [0.1, -0.155], [0.064, -0.212]], [0.003, 0.02, 0.026, 0.004], 0.012],
+      [[[0.108, -0.085], [0.098, -0.135], [0.072, -0.195], [0.042, -0.252]], [0.003, 0.022, 0.026, 0.004], 0.022],
+      [[[0.072, -0.125], [0.064, -0.165], [0.044, -0.225], [0.02, -0.28]], [0.003, 0.021, 0.024, 0.004], 0.032],
+      [[[0.032, -0.142], [0.032, -0.185], [0.02, -0.245], [0.006, -0.3]], [0.003, 0.019, 0.02, 0.004], 0.041],
+    ]
+    const lock = (points: [number, number][], widths: number[], lift: number, c: Col) =>
+      k.add(ribbon(points.map(([x, y], i) => [x, y, face(x, Math.max(y, -0.1)) + lift * [0.1, 0.85, 1, 1][i] + Math.max(0, -0.2 - y) * 0.14]), widths, out, {thick: 0.006, round: true}), c, 0, 0, 0, {...o, line: 0.42})
+    locks.forEach(([points, widths, lift], i) => {
+      for (const side of [-1, 1]) lock(points.map(([x, y]) => [x * side, y]), widths, lift, i % 2 ? '#dedccf' : '#c6c5ba')
+    })
+    lock([[0, -0.15], [0, -0.205], [0.004, -0.27], [0, -0.325]], [0.003, 0.017, 0.017, 0.004], 0.049, '#c6c5ba')
   }, head)
 }
 
@@ -718,7 +874,15 @@ const dressTable = (k: Kit) => {
       k.box(0.062, 0.062, 0.012, CANE, x, 0.7, 0.51, {...o, rz: PI / 4})
       k.box(0.03, 0.03, 0.016, INDIGO, x, 0.7, 0.511, {...o, rz: PI / 4, outline: false})
     }
+    // Grain in the near rail, so that its long side is not one plain sheet of colour.
+    const soft = (v: number) => Math.sign(v) * Math.abs(v) ** 0.8
+    for (const [x, long, a] of [[-0.8, 0.26, 0.62], [-0.62, 0.2, 0.36], [-0.66, 0.12, 0.95], [-0.2, 0.36, 0.42], [0.06, 0.3, 0.7], [0.2, 0.2, 0.3], [0.63, 0.24, 0.52], [0.76, 0.26, 0.86], [0.82, 0.14, 0.28]] as const) {
+      const at = (dx: number, da: number): Vec => [x + dx * long, 0.787 + soft(Math.sin(a + da)) * 0.044, 0.486 + soft(Math.cos(a + da)) * 0.065]
+      k.add(tube([at(-0.5, 0), at(-0.1, 0.07), at(0.5, 0.02)], [0.0004, 0.0016, 0.0004], 6, 5), '#5f3a28', 0, 0, 0, {...o, outline: false})
+    }
     // Tea in a celadon pot, on a cane coaster.
+    k.foot(0.1, 0.75, 0.8, -0.02, {parent: table, line: 0.45})
+    k.foot(0.0225, 0.62, 0.8, 0.12, {parent: table, line: 0.45})
     k.cyl(0.1, 0.1, 0.01, CANE, 0.75, 0.808, -0.02, {...o, seg: 20})
     k.add(loft([[0.815, 0.045, 0.045], [0.84, 0.072, 0.072], [0.875, 0.076, 0.076], [0.905, 0.045, 0.045], [0.912, 0.04, 0.04]], {power: 2, seg: 22}), GLAZE, 0.75, 0, -0.02, {...o, cast: true})
     k.cyl(0.038, 0.044, 0.012, '#7fbcae', 0.75, 0.916, -0.02, {...o, seg: 16})
@@ -736,9 +900,9 @@ export const monsoonTerrace: SceneDef = {
   mood: 'Under a tiled roof while the rain comes down in sheets. Grey, lush, soothing.',
   sky: ['#8fa39d', '#c3d1c6', '#a9bcb0'],
   fog: ['#adc0b4', 0.03],
-  hemi: ['#c2d6d0', '#6a5a48', 0.95],
+  hemi: ['#c2d6d0', '#8f6c52', 0.95],
   // The lantern over the table's left side. It is the only light that throws shadows: an overcast sky has none.
-  key: {color: '#ffd9ae', power: 5.4, pos: [-1.35, 2.3, -0.1], spot: true},
+  key: {color: '#ffd9ae', power: 6, pos: [-1.35, 2.3, -0.1], spot: true, step: true, reach: 8},
   exposure: 1.05,
   bloom: [0.4, 0.5, 1],
   floor: 0.34,
@@ -769,13 +933,14 @@ export const monsoonTerrace: SceneDef = {
     head: 'human',
     hat: 'straw',
     skin: '#c08a5e',
-    cloth: '#3c6480',
+    cloth: MOSS,
     accent: '#e6d3a4',
     hair: '#bdbcb2',
     eye: '#2a1c14',
     outfit: 'robe',
     expression: 'warm',
-    facialHair: 'beard',
+    facialHair: 'moustache',
+    mouth: '#8a5040',
     shirt: '#f4ead2',
   },
   cardBack: INDIGO,
@@ -791,7 +956,7 @@ export const monsoonTerrace: SceneDef = {
   },
   build: k => {
     // Light from the whole grey sky, strongest from above. It has no shadow of its own.
-    const day = new THREE.DirectionalLight('#dcebe4', 1.25)
+    const day = new THREE.DirectionalLight('#dcebe4', 1.2)
     day.position.set(-4.5, 7, 6)
     k.root.add(day)
 
@@ -827,9 +992,10 @@ export const monsoonTerrace: SceneDef = {
       for (let i = 0; i < 11; i++) k.cyl(0.055, 0.025, 0.09, '#b98a4e', 3.35, 2.4 - i * 0.17, -5.0, {cast: false, seg: 10, line: 0.6})
       jar(k, 3.35, -0.04, -5.0, 0.95, GLAZE, {cast: false})
     })
-    k.point('#ffae5c', 3.4, -2.45, 1.9, -3.6, 6)
-    k.point('#ffae5c', 3.4, 2.45, 1.9, -3.6, 6)
-    k.point('#ffae5c', 2.6, 3.6, 1.9, -0.4, 5)
+    // Each lantern lights a pool with a clear edge, which leaves the corners between them in shade.
+    // The pools stop short of the dealer and the table.
+    for (const x of [-2.45, 2.45]) k.point('#ffae5c', 2, x, 1.5, -3.2, 2.5, {step: true})
+    k.point('#ffae5c', 2, 3.65, 1.6, -0.4, 2.2, {step: true})
 
     // Banana leaves reach in at both sides of the view and nod as the rain hits them.
     for (const [x, z, h, turn] of [[-5.7, -5.9, 2.7, 0], [5.6, -6.1, 2.5, 2]] as const) {
@@ -847,7 +1013,7 @@ export const monsoonTerrace: SceneDef = {
     dressTable(k)
 
     // Rain: three rings, slower and finer with distance.
-    rainRing(k, 420, 7.1, 10, 0.011, 9.5, 0.6)
+    rainRing(k, 420, 7.1, 10, 0.008, 9.5, 0.55)
     rainRing(k, 1000, 10, 16, 0.014, 9, 0.5)
     rainRing(k, 1600, 16, 27, 0.02, 8.4, 0.42)
 
@@ -856,7 +1022,7 @@ export const monsoonTerrace: SceneDef = {
     const height = 3.4
     const string = (x: number, z: number) => {
       const heavy = k.rand()
-      for (let y = 0; y < height; y += 0.5 + k.rand() * 0.25 + (heavy < 0.3 ? 0.4 : 0)) strings.push({x, y: POND - 0.2 + y, z, long: 0.35 + k.rand() * 0.5, wide: 0.014})
+      for (let y = 0; y < height; y += 0.55 + k.rand() * 0.3 + (heavy < 0.3 ? 0.5 : 0)) strings.push({x: x + (k.rand() - 0.5) * 0.02, y: POND - 0.2 + y, z, long: 0.7 + k.rand() * 0.6, wide: 0.0055, even: true})
     }
     const landings: Vec[] = []
     for (let x = -EAVE.x + PITCH / 2; x <= EAVE.x; x += PITCH) {
@@ -869,7 +1035,7 @@ export const monsoonTerrace: SceneDef = {
         landings.push([way * (EAVE.x + 0.17), -0.035, z])
       }
     }
-    falling(k, strings, height, 5.2, 0, '#fbfffd', 0.9)
+    falling(k, strings, height, 5.2, 0, '#e3eee8', 0.55)
 
     // Where it lands: little crowns on the outer step, rings on the water.
     const crown: number[] = []

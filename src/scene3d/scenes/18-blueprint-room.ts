@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import type {Kit, SceneDef, Vec} from '../kit.ts'
+import {chestOf} from '../dealer.ts'
 import {NEAR, RAIL, TOP} from '../layout.ts'
+import {loft} from '../shapes.ts'
 import {edgeOf} from '../table.ts'
 import {PI, base} from './props.ts'
 
@@ -9,6 +11,8 @@ const PAPER = '#1c4c9a'
 const SOLID = '#2f69bf'
 const DEEP = '#1f55a8'
 const PALE = '#86b0ea'
+// Between the two, for bigger pale things: far enough from the white line for it to show.
+const MID = '#5a90dc'
 const WHITE = '#dbe8fd'
 
 // The room, in metres. Its walls are drawing sheets, so everything on them is painted to scale.
@@ -112,8 +116,8 @@ const hatch = (c: Pen, x: number, y: number, w: number, h: number, step = 5) => 
   path(c, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], 1.4, 0.9, true)
 }
 
-/** The border of a sheet, ruled into numbered and lettered zones. */
-const border = (c: Pen, x: number, y: number, w: number, h: number) => {
+/** The border of a sheet, ruled into numbered and lettered zones. The floor's has no names: from the seat they are too flat to read. */
+const border = (c: Pen, x: number, y: number, w: number, h: number, names = true) => {
   path(c, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], 1.2, 0.75, true)
   path(c, [[x + 12, y + 12], [x + w - 12, y + 12], [x + w - 12, y + h - 12], [x + 12, y + h - 12]], 2.6, 0.9, true)
   const across = Math.round(w / 65)
@@ -121,14 +125,14 @@ const border = (c: Pen, x: number, y: number, w: number, h: number) => {
     const at = x + ((i + 0.5) / across) * w
     for (const line of [y, y + h - 12]) {
       if (i) path(c, [[x + (i / across) * w, line], [x + (i / across) * w, line + 12]], 1, 0.75)
-      text(c, `${i + 1}`, at, line + 6.5, 9, {align: 'center', alpha: 0.8})
+      if (names) text(c, `${i + 1}`, at, line + 6.5, 9, {align: 'center', alpha: 0.8})
     }
   }
   const down = Math.round(h / 65)
   for (let i = 0; i < down; i++) {
     for (const line of [x, x + w - 12]) {
       if (i) path(c, [[line, y + (i / down) * h], [line + 12, y + (i / down) * h]], 1, 0.75)
-      text(c, 'ABCDEFGH'[i], line + 6, y + ((i + 0.5) / down) * h, 9, {align: 'center', alpha: 0.8})
+      if (names) text(c, 'ABCDEFGH'[i], line + 6, y + ((i + 0.5) / down) * h, 9, {align: 'center', alpha: 0.8})
     }
   }
 }
@@ -331,6 +335,19 @@ const buildRoom = (k: Kit) => {
   // The floor carries the setting-out of the table that stands on it.
   const floor = paper(k, HALF * 200, deep * 100, 3072, c => {
     const [x, y] = [HALF * 100, (-0.35 - BACK) * 100]
+    // Daylight from the window, one flat patch for each pane, where the sun's slant carries it.
+    c.fillStyle = 'rgba(150,195,255,0.3)'
+    const [sunX, sunY, sunZ] = SUN
+    const lit = (z: number, high: number): Point => [(-sunX / sunY) * high * 100, (z - (sunZ / sunY) * high - BACK) * 100]
+    const [columns, rows] = [windowBars(FRONT - (WINDOW.from + WINDOW.wide) / 100, 6, WINDOW.wide / 100), windowBars(WINDOW.low, 5, WINDOW.high - WINDOW.low)]
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 5; j++) {
+        const [a, b, low, high] = [columns[i] + 0.06, columns[i + 1] - 0.06, rows[j] + 0.04, rows[j + 1] - 0.04]
+        c.beginPath()
+        for (const [z, y] of [[a, low], [b, low], [b, high], [a, high]]) c.lineTo(...lit(z, y))
+        c.fill()
+      }
+    }
     dashed(c, CENTRE, () => {
       path(c, [[x, 20], [x, deep * 100 - 20]], 1.6, 0.55)
       path(c, [[20, y], [HALF * 200 - 20, y]], 1.6, 0.55)
@@ -343,8 +360,7 @@ const buildRoom = (k: Kit) => {
       path(c, [[x + Math.cos(a) * 222, y + Math.sin(a) * 222], [x + Math.cos(a) * out, y + Math.sin(a) * out]], 1.2, 0.6)
       if (i % 6 === 0) text(c, `${i * 5}`, x + Math.cos(a) * 252, y + Math.sin(a) * 252, 12, {align: 'center', alpha: 0.7, turn: a + PI / 2})
     }
-    measure(c, [30, 70], [HALF * 200 - 30, 70], '10400', 18, 0.7)
-    border(c, 14, 14, HALF * 200 - 28, deep * 100 - 28)
+    border(c, 45, 45, HALF * 200 - 90, deep * 100 - 90, false)
   }, {grid: 25, fold: 260})
   wall(HALF * 2, deep, floor, 0, 0, (BACK + FRONT) / 2, {rx: -PI / 2})
 
@@ -365,6 +381,10 @@ const buildRoom = (k: Kit) => {
     hatch(c, 700, up(3.7), 150, 22)
     text(c, 'GEAR TRAIN', 60, up(3.86), 14, {bold: true})
     path(c, [[60, up(3.76)], [150, up(3.76)]], 1.4)
+    // Its line to the gears stands in the room, with the other notes.
+    const [bx, by] = GEAR_NOTE
+    ring(c, (bx + HALF) * 100, up(by), 13, 1.8)
+    text(c, '5', (bx + HALF) * 100, up(by) + 1, 17, {align: 'center', bold: true})
     text(c, 'MODULE 9  RATIO 24:14:10', 60, up(3.64), 11)
   }, {fold: 260})
   wall(HALF * 2, HIGH, far, 0, HIGH / 2, BACK, {})
@@ -386,20 +406,20 @@ const buildRoom = (k: Kit) => {
   const right = paper(k, deep * 100, HIGH * 100, 2048, c => {
     border(c, 20, 25, deep * 100 - 40, 410)
     titleBlock(c, 195, 128, 290, 250)
-    text(c, 'CHIP, SECTION B-B', 630, 100, 14, {align: 'center', bold: true})
-    ring(c, 630, 180, 58, 2.4)
-    ring(c, 630, 180, 38, 1.2)
-    ring(c, 630, 180, 30, 1.2)
+    // Small and low enough to be seen whole when the player looks as far right as he can.
+    const [cx, cy] = [608, 270]
+    text(c, 'CHIP, SECTION B-B', cx, cy - 42, 9.5, {align: 'center', bold: true})
+    ring(c, cx, cy, 31, 2)
+    ring(c, cx, cy, 20.5, 1.1)
+    ring(c, cx, cy, 16, 1.1)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * PI * 2 + 0.26
       const [x, y] = [Math.cos(a), Math.sin(a)]
-      path(c, [[630 + x * 40 - y * 9, 180 + y * 40 + x * 9], [630 + x * 57 - y * 9, 180 + y * 57 + x * 9]], 1.3)
-      path(c, [[630 + x * 40 + y * 9, 180 + y * 40 - x * 9], [630 + x * 57 + y * 9, 180 + y * 57 - x * 9]], 1.3)
+      for (const side of [-5, 5]) path(c, [[cx + x * 21 - y * side, cy + y * 21 + x * side], [cx + x * 30.5 - y * side, cy + y * 30.5 + x * side]], 1.1)
     }
-    cross(c, 630, 180, 72)
-    hatch(c, 572, 275, 116, 26)
-    measure(c, [572, 322], [688, 322], '94', 12)
-    measure(c, [706, 275], [706, 301], '13', 9)
+    cross(c, cx, cy, 36)
+    hatch(c, cx - 31, cy + 42, 62, 14, 4)
+    measure(c, [cx - 31, cy + 69], [cx + 31, cy + 69], '94', 10)
   }, {fold: 235})
   wall(deep, HIGH, right, HALF, HIGH / 2, (BACK + FRONT) / 2, {ry: -PI / 2})
 
@@ -459,6 +479,12 @@ const buildRoom = (k: Kit) => {
 
 /** Where the window is, along the left wall's sheet in centimetres, and its heights in metres. */
 const WINDOW = {from: 205, wide: 360, low: 1.2, high: 3.55}
+
+/** Which way the daylight comes from. */
+const SUN: Vec = [-6.5, 5.2, 4.2]
+
+/** The gears' balloon on the far wall, by x and height. */
+const GEAR_NOTE = [-3.7, 3.2]
 
 const GEARS = [
   {x: -3.75, y: 1.6, teeth: 24},
@@ -524,7 +550,7 @@ const buildChip = (k: Kit, wire: THREE.Material) => {
       }
     },
     o => {
-      k.cyl(R * 0.6, R * 0.6, 0.09, PALE, 0, 0, 0, {...o, seg: 6})
+      k.cyl(R * 0.6, R * 0.6, 0.09, MID, 0, 0, 0, {...o, seg: 6})
       k.cyl(0.07, 0.07, 0.2, DEEP, 0, 0.05, 0, {...o, seg: 12})
     },
     o => {
@@ -708,18 +734,57 @@ const dressTable = (k: Kit) => {
   k.batch(() => {
     k.add(geometry, line, 0, 0, 0, {parent: k.table, outline: false, cast: false})
     const o = {parent: k.table, line: 0.5}
-    // A set square with a pencil across it, and a rubber.
-    k.add(setSquare(0.2, 0.3, 0.006).rotateX(-PI / 2), PALE, 0.6, TOP + 0.004, 0.16, {...o, ry: -0.25})
+    // A set square, a pencil and a rubber, clear of the rail and of the widest hand.
+    k.add(setSquare(0.17, 0.25, 0.006).rotateX(-PI / 2), MID, 0.555, TOP + 0.005, 0.055, {...o, ry: -0.25})
     const pencil = new THREE.Group()
-    pencil.position.set(0.79, TOP + 0.022, 0.07)
+    pencil.position.set(0.85, TOP + 0.012, -0.03)
     pencil.rotation.set(0, 0.5, PI / 2)
     k.table!.add(pencil)
     const p = {parent: pencil, line: 0.45, seg: 6}
-    k.cyl(0.009, 0.009, 0.2, SOLID, 0, 0, 0, p)
-    k.cyl(0.009, 0.0025, 0.03, WHITE, 0, -0.115, 0, p)
-    k.cyl(0.0095, 0.0095, 0.02, WHITE, 0, 0.11, 0, p)
-    k.rbox(0.07, 0.022, 0.035, WHITE, 0.86, TOP + 0.014, -0.14, {...o, ry: 0.5})
+    k.cyl(0.0095, 0.0095, 0.2, SOLID, 0, 0, 0, p)
+    k.cyl(0.0095, 0.0025, 0.03, WHITE, 0, -0.115, 0, p)
+    k.cyl(0.01, 0.01, 0.02, WHITE, 0, 0.11, 0, p)
+    k.rbox(0.07, 0.022, 0.035, PALE, 0.95, TOP + 0.013, -0.2, {...o, ry: 0.5})
+    k.foot([0.066, 0.031], 0.95, TOP, -0.2, {...o, ry: 0.5})
   }, k.table)
+}
+
+/** The peak of an eyeshade: a thin sheet that bends round the brow, highest in the middle. Its inner edge ends inside the head. */
+const eyeshade = (): THREE.BufferGeometry => {
+  const [across, rows] = [28, 5]
+  const point = (i: number, j: number, under: boolean): Vec => {
+    const t = (i / across) * 2 - 1
+    const a = t * PI * 0.38
+    // The brow is nearly square, the front edge round. They meet inside the head's front corners, steeply:
+    // a tip that skims the side of the head breaks its ink line into crumbs.
+    const out = (j / rows) * Math.sqrt(Math.max(0, 1 - t * t))
+    const brow = [0.138 * Math.sign(t) * Math.abs(Math.sin(a)) ** 0.6, 0.122 * Math.cos(a) ** 0.6]
+    const x = brow[0] + (0.195 * Math.sin(a) - brow[0]) * out
+    const z = brow[1] + (0.33 * Math.cos(a) - brow[1]) * out
+    return [x, -0.055 * out - 0.022 * t * t - (under ? 0.007 : 0), z]
+  }
+  const positions: number[] = []
+  const index: number[] = []
+  // The top, the underside and the front edge each have corners of their own, which keeps the edge sharp.
+  const patch = (rowCount: number, at: (i: number, j: number) => Vec) => {
+    const start = positions.length / 3
+    for (let j = 0; j <= rowCount; j++) for (let i = 0; i <= across; i++) positions.push(...at(i, j))
+    for (let j = 0; j < rowCount; j++) {
+      for (let i = 0; i < across; i++) {
+        const a = start + j * (across + 1) + i
+        const b = a + across + 1
+        index.push(a, b, a + 1, b, b + 1, a + 1)
+      }
+    }
+  }
+  patch(rows, (i, j) => point(i, j, false))
+  patch(rows, (i, j) => point(i, rows - j, true))
+  patch(1, (i, j) => point(i, rows, j === 1))
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(index)
+  geometry.computeVertexNormals()
+  return geometry
 }
 
 /** The dealer is item 1: a draughtsman's eyeshade, a pencil behind the ear, and the marks of a drawing on every joint. */
@@ -733,21 +798,24 @@ const dressDealer = (k: Kit, wire: THREE.Material) => {
   }
   k.batch(() => {
     const o = {parent: head, line: 0.6}
-    k.rbox(0.318, 0.036, 0.288, PALE, 0, 0.112, 0, {...o, cast: false})
-    const shade = new THREE.Shape()
-    shade.absellipse(0, 0, 0.176, 0.29, 0, PI, false, 0)
-    shade.absellipse(0, 0, 0.15, 0.11, PI, 0, true, 0)
-    shade.closePath()
-    k.add(new THREE.ExtrudeGeometry(shade, {depth: 0.01, bevelEnabled: false, curveSegments: 24}).rotateX(PI / 2), PALE, 0, 0.118, 0, {...o, rx: 0.14, cast: false})
+    k.add(loft([[0.11, 0.161, 0.146], [0.132, 0.161, 0.146]], {power: 6, seg: 48, steps: 1}), DEEP, 0, 0, 0, {...o, cast: false})
+    // High enough to pass over the corners of the screen's frame.
+    k.add(eyeshade(), MID, 0, 0.132, 0, {...o, cast: false})
+    // The pencil leans out from behind the ear, so that its point shows beside the head.
     const pencil = new THREE.Group()
-    pencil.position.set(-0.172, 0.085, 0.03)
-    pencil.rotation.x = 1.25
+    pencil.position.set(-0.2, 0.085, 0.0)
+    pencil.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-0.5, 0.5, 0.6).normalize())
     head.add(pencil)
     const p = {parent: pencil, line: 0.4, seg: 6, cast: false}
-    k.cyl(0.009, 0.009, 0.19, WHITE, 0, 0, 0, p)
-    k.cyl(0.003, 0.009, 0.03, SOLID, 0, 0.11, 0, p)
+    k.cyl(0.0105, 0.0105, 0.15, WHITE, 0, 0, 0, p)
+    k.cyl(0.003, 0.0105, 0.034, SOLID, 0, 0.092, 0, p)
   }, head)
   k.batch(() => {
+    // The breast lamp stands on a stem in front of the lapel, which would otherwise cut it in half.
+    const lamp = {parent: body, rx: PI / 2, cast: false}
+    const chest = chestOf(k.def.dealer)(-0.17, 1.2)
+    k.cyl(0.028, 0.028, 0.05, DEEP, -0.17, 1.2, chest + 0.018, {...lamp, line: 0.45})
+    k.cyl(0.017, 0.017, 0.006, wire, -0.17, 1.2, chest + 0.045, {...lamp, outline: false})
     // The centre line runs down the waistcoat between its buttons, and a tag gives the part number.
     for (let i = 0; i < 9; i++) k.box(0.0045, i % 2 ? 0.008 : 0.026, 0.004, wire, -0.05, 1.07 - i * 0.026, 0.142, {...thin, parent: body})
     for (let i = 0; i < 9; i++) k.box(0.0045, i % 2 ? 0.008 : 0.026, 0.004, wire, 0.05, 1.07 - i * 0.026, 0.142, {...thin, parent: body})
@@ -755,7 +823,8 @@ const dressDealer = (k: Kit, wire: THREE.Material) => {
   k.batch(() => {
     for (const side of [-1, 1]) {
       mark(arms, side * 0.275, 1.305, 0.084, 0.034, side * 0.2)
-      mark(arms, side * 0.452, 0.99, 0.345, 0.024, side * 0.2)
+      // In front of the elbow, and high enough for the forearm to leave the whole ring in view.
+      mark(arms, side * 0.45, 1.014, 0.405, 0.023, side * -0.18)
     }
   }, arms)
 }
@@ -796,7 +865,7 @@ const buildNotes = (k: Kit, wire: THREE.Material) => {
       k.ball(0.011, wire, ...target, {outline: false, cast: false})
     })
   }
-  note('1', 'DEALER', 'AUTOMATIC', 0.76, 1.86, -1.5, 0.62, [0.2, 1.72, -1.5])
+  note('1', 'DEALER', 'AUTOMATIC', 0.76, 1.86, -1.5, 0.62, [0.312, 1.342, -1.495])
   note('2', 'SHOE', '6 DECKS', 1.18, 1.1, -0.62, 0.42, [0.84, 1.03, -0.58])
   note('3', 'CHIPS', '5 VALUES', -1.3, 1.03, -0.62, 0.42, [-0.95, 0.9, -0.6], true)
 
@@ -809,6 +878,13 @@ const buildNotes = (k: Kit, wire: THREE.Material) => {
       k.box(0.09, 0.006, 0.006, wire, x, y, z, thin)
       k.cone(0.014, 0.06, wire, x, y - Math.cos(turn) * 0.03, z, {...thin, rx: turn, seg: 8})
     }
+    // From the gears' balloon on the wall to the rim of the big wheel, which is solid all the way round.
+    const [gear] = GEARS
+    const rim: Vec = [gear.x - 0.08, gear.y + 0.915, BACK + 0.63]
+    const from = new THREE.Vector3(GEAR_NOTE[0], GEAR_NOTE[1], BACK + 0.01)
+    from.add(new THREE.Vector3(rim[0], rim[1], from.z).sub(from).setLength(0.13))
+    k.limb([from.x, from.y, from.z], rim, 0.005, wire)
+    k.ball(0.03, wire, ...rim, thin)
     // A broken line carries the measurement across to the top of his head.
     for (let i = 0; i < 5; i++) k.box(0.05, 0.004, 0.004, wire, x + 0.1 + i * 0.08, high, z, thin)
   })
@@ -822,7 +898,7 @@ export const blueprintRoom: SceneDef = {
   fog: [PAPER, 0.008],
   hemi: ['#f4f8ff', '#9db8e6', 0.95],
   // Daylight from the tall window on the left.
-  key: {color: '#ffffff', power: 2.2, pos: [-6.5, 5.2, 4.2], area: 9},
+  key: {color: '#ffffff', power: 2.2, pos: SUN, area: 9},
   bloom: [0.12, 0.3, 1],
   steps: 3,
   floor: 0.4,
@@ -856,7 +932,7 @@ export const blueprintRoom: SceneDef = {
       c.ellipse(0, -350, 553, 410, 0, 0, PI * 2)
       c.stroke()
       c.restore()
-      measure(c, [-420, 314], [420, 314], '840', 42, 0.9)
+      measure(c, [-420, 298], [420, 298], '840', 38, 0.9)
       // How far the edge is from the centre it was struck from.
       const a = 1.13
       const [x, y] = [Math.sin(a), Math.cos(a)]
@@ -875,6 +951,7 @@ export const blueprintRoom: SceneDef = {
     skin: SOLID,
     cloth: '#1f55a8',
     accent: '#3f7bd0',
+    tie: '#173f86',
     hair: WHITE,
     eye: '#ffffff',
     expression: 'calm',
@@ -883,25 +960,41 @@ export const blueprintRoom: SceneDef = {
     metal: '#eef4ff',
   },
   cardBack: '#1c4c9a',
-  // The construction of a hexagon: a circle, its centre lines, and arcs struck from each corner.
+  // The construction of a hexagon: a circle, its centre lines and the six sides. The usual rays are mixed
+  // with the card's cream, which turns blue to lavender, so this lays bluer ones and the frame over them.
   cardArt: c => {
-    c.lineWidth = 7
+    const line = c.strokeStyle
+    c.save()
     c.beginPath()
-    c.arc(0, 0, 120, 0, PI * 2)
+    c.roundRect(-222, -326, 444, 652, 18)
+    c.fillStyle = PAPER
+    c.fill()
+    c.clip()
+    c.fillStyle = '#3569bb'
+    for (let i = 0; i < 24; i += 2) {
+      c.beginPath()
+      c.moveTo(0, 0)
+      for (const step of [0, 1]) c.lineTo(Math.cos(((i + step) / 24) * PI * 2) * 500, Math.sin(((i + step) / 24) * PI * 2) * 500)
+      c.fill()
+    }
+    c.restore()
+    c.strokeStyle = line
+    c.lineWidth = 8
+    c.beginPath()
+    c.roundRect(-202, -306, 404, 612, 10)
     c.stroke()
-    c.lineWidth = 11
     c.beginPath()
-    for (let i = 0; i < 6; i++) c.lineTo(Math.cos((i / 6) * PI * 2) * 120, Math.sin((i / 6) * PI * 2) * 120)
+    c.arc(0, 0, 152, 0, PI * 2)
+    c.fillStyle = PAPER
+    c.fill()
+    c.stroke()
+    c.lineWidth = 15
+    c.beginPath()
+    for (let i = 0; i < 6; i++) c.lineTo(Math.cos((i / 6) * PI * 2) * 112, Math.sin((i / 6) * PI * 2) * 112)
     c.closePath()
     c.stroke()
-    c.lineWidth = 5
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * PI * 2
-      c.beginPath()
-      c.arc(Math.cos(a) * 120, Math.sin(a) * 120, 120, a + PI * 0.62, a + PI * 1.38)
-      c.stroke()
-    }
-    c.setLineDash([34, 12, 8, 12])
+    c.lineWidth = 8
+    c.setLineDash([40, 16, 10, 16])
     c.beginPath()
     c.moveTo(-180, 0)
     c.lineTo(180, 0)

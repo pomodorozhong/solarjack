@@ -19,6 +19,10 @@ const INDIGO = '#5c5ba6'
 const ROSE = '#c4586a'
 const NAVY = '#465a98'
 const LEATHER = '#9a5630'
+/** The painted fields inside the wooden panels. */
+const GREEN = '#5c8c6e'
+/** The floor right beside what stands on it, where no light reaches. */
+const NOOK = '#43202c'
 
 /** Half the width of the carriage, and the inner face of its walls. */
 const HALF = 2.5
@@ -128,6 +132,11 @@ const suitcase = (k: Kit, x: number, y: number, z: number, [w, h, d]: Vec, c: Co
   k.add(new THREE.TorusGeometry(0.05, 0.011, 6, 12, PI), DARK, 0, h / 2, 0, quiet)
 }
 
+/** Shade on the floor round something that stands there. It reaches further to the right and towards the player, away from the sun. */
+const nook = (k: Kit, x: number, z: number, wide: number, deep: number, ry = 0) => {
+  k.box(wide + 0.07, 0.006, deep + 0.05, NOOK, x + 0.035, 0.003, z + 0.02, {ry, outline: false, cast: false, receive: false})
+}
+
 // --- The carriage ------------------------------------------------------------
 
 const buildShell = (k: Kit) => {
@@ -176,7 +185,7 @@ const buildShell = (k: Kit) => {
       for (const at of [-0.47, 0.47]) {
         k.box(0.03, 0.62, 0.84, DARK, s * (FACE - 0.005), 0.56, z + at, {cast: false, line: 0.6})
         k.box(0.03, 0.5, 0.72, PALE, s * (FACE - 0.02), 0.56, z + at, {cast: false, line: 0.5})
-        k.box(0.03, 0.36, 0.58, WOOD, s * (FACE - 0.032), 0.56, z + at, {cast: false, line: 0.5})
+        k.box(0.03, 0.36, 0.58, GREEN, s * (FACE - 0.032), 0.56, z + at, {cast: false, line: 0.5})
       }
       // The window's own frame, with a bar across near the top.
       const wide = BAY - 0.34
@@ -187,12 +196,12 @@ const buildShell = (k: Kit) => {
     }
   }
 
-  // The far end: panelling, a door with a lit pane, a clock and the car's number.
+  // The far end: panelling, a door with a frosted pane, a clock and the car's number.
   k.box(HALF * 2, ROOF, 0.12, WOOD, 0, ROOF / 2, END, {outline: false})
   k.box(HALF * 2, ROOF, 0.12, DARK, 0, ROOF / 2, POSTS[0], {outline: false})
   k.box(1.02, 2.3, 0.08, DARK, 0, 1.15, END + 0.08, {line: 0.8})
   k.box(0.84, 2.16, 0.08, PALE, 0, 1.1, END + 0.11, {cast: false, line: 0.7})
-  k.box(0.5, 0.9, 0.04, k.glow('#ffb070', 1), 0, 1.6, END + 0.15, flat)
+  k.box(0.5, 0.9, 0.04, '#b8785a', 0, 1.6, END + 0.15, flat)
   for (const s of [-1, 1]) {
     k.box(0.9, 0.8, 0.05, DARK, s * 1.3, 0.6, END + 0.08, {cast: false, line: 0.6})
     k.box(0.78, 0.68, 0.05, PALE, s * 1.3, 0.6, END + 0.09, {cast: false, line: 0.5})
@@ -207,6 +216,9 @@ const buildShell = (k: Kit) => {
   // Milk-glass lamps in brass cups, in two rows so that none hangs over the dealer's cap.
   for (const z of [1.2, -2.4, -4.6, -6.8]) {
     for (const s of [-1, 1]) {
+      // The light each one throws on the ceiling, in two flat rings.
+      k.cyl(0.34, 0.34, 0.008, '#f3dcbc', s * 1.15, ROOF - 0.002, z, {...flat, seg: 32, receive: false})
+      k.cyl(0.2, 0.2, 0.008, k.mat('#ffe6bc', {emissive: '#ffb060', power: 0.3}), s * 1.15, ROOF - 0.006, z, {...flat, seg: 28, receive: false})
       k.cyl(0.07, 0.1, 0.06, BRASS, s * 1.15, ROOF - 0.05, z, {seg: 14, cast: false, line: 0.6})
       k.cyl(0.02, 0.02, 0.1, BRASS, s * 1.15, ROOF - 0.11, z, {seg: 8, cast: false, line: 0.4})
       k.add(new THREE.SphereGeometry(0.095, 14, 10), k.glow('#ffd9a0', 1.5), s * 1.15, ROOF - 0.22, z, flat)
@@ -248,7 +260,8 @@ const bench = (k: Kit, x: number, z: number, way: number) => {
   k.root.add(g)
   const o = {parent: g}
   const quiet = {...o, cast: false, line: 0.5}
-  k.box(1.06, 0.3, 0.5, DARK, 0, 0.17, 0.3, {...o, line: 0.8})
+  nook(k, x, z + way * 0.3, 1.14, 0.56)
+  k.box(1.06, 0.32, 0.5, DARK, 0, 0.16, 0.3, {...o, line: 0.8})
   pad(k, 1.02, 0.17, 0.56, PLUM, 0, 0.4, 0.33, o)
   k.box(1.1, 1.06, 0.07, WOOD, 0, 0.6, 0, {...o, line: 0.8})
   pad(k, 1.0, 0.68, 0.15, PLUM, 0, 0.79, 0.09, o)
@@ -290,7 +303,8 @@ const berth = (k: Kit, near: number, open: boolean, number: string) => {
   const inner = BAY - 0.1
   const thin = {cast: false, line: 0.5}
   // Drawers under the lower bed.
-  k.box(deep, 0.36, BAY, WOOD, x, 0.2, z, {line: 0.8})
+  nook(k, x, z, deep, BAY - 0.1)
+  k.box(deep, 0.38, BAY, WOOD, x, 0.19, z, {line: 0.8})
   for (const at of [-0.5, 0.5]) {
     k.box(0.03, 0.24, 0.92, PALE, BERTH - 0.01, 0.2, z + at, thin)
     k.box(0.03, 0.025, 0.2, BRASS, BERTH - 0.035, 0.24, z + at, {...thin, line: 0.35})
@@ -300,16 +314,7 @@ const berth = (k: Kit, near: number, open: boolean, number: string) => {
   k.box(0.04, 0.04, BAY, BRASS, BERTH - 0.05, HEAD + 0.2, z, {...thin, line: 0.4})
   k.cyl(0.016, 0.016, inner, BRASS, BERTH - 0.05, HEAD + 0.1, z, {...thin, rx: PI / 2, seg: 8})
 
-  const hang = (rows: [number, number, number][], folds: number) => {
-    k.add(cloth(rows, folds, 0.09), INDIGO, BERTH - 0.01, 0, 0, {line: 0.45}).scale.x = -1
-    // A gold band near the hem.
-    const hem = rows.slice(0, 2).map(([y, from, to], i): [number, number, number] => [i ? y + 0.05 : y + 0.06, from - 0.004, to + 0.004])
-    hem[1][0] = hem[0][0] + 0.07
-    k.add(cloth(hem, folds, 0.096), BRASS, BERTH - 0.014, 0, 0, {cast: false, outline: false}).scale.x = -1
-  }
   if (!open) {
-    hang([[0.42, far + 0.08, near - 0.08], [1.1, far + 0.06, near - 0.06], [HEAD + 0.09, far + 0.06, near - 0.06]], 11)
-    plate(k, number, 0.3, 0.3, '#3a2440', '#e8bd62', BERTH - 0.125, 1.95, z, {ry: -PI / 2})
     // Someone's slippers, set out for the night.
     for (const at of [-0.09, 0.09]) k.ball(1, ROSE, BERTH - 0.18, 0.05, near - 0.55 + at, {line: 0.5}).scale.set(0.12, 0.04, 0.05)
     return
@@ -333,8 +338,6 @@ const berth = (k: Kit, near: number, open: boolean, number: string) => {
   k.cyl(0.016, 0.016, deep, BRASS, x, up + 0.42, near - 0.04, {...thin, rz: PI / 2, seg: 8})
   for (const at of [0.06, deep - 0.06]) k.cyl(0.014, 0.014, 0.4, BRASS, BERTH + at, up + 0.22, near - 0.04, {...thin, seg: 8})
   plate(k, number, 0.36, 0.1, '#3a2440', '#e8bd62', x, up, near - 0.02)
-  // The curtain, drawn back to the far post and gathered there.
-  hang([[0.42, far + 0.08, far + 0.46], [1.0, far + 0.08, far + 0.4], [1.25, far + 0.08, far + 0.34], [1.6, far + 0.08, far + 0.5], [HEAD + 0.09, far + 0.06, far + 0.66]], 5)
   // The ladder to the upper bunk.
   for (const at of [-0.17, 0.17]) k.limb([BERTH - 0.24, 0.03, near - 0.5 + at], [BERTH - 0.05, up + 0.3, near - 0.5 + at], 0.02, BRASS, {line: 0.6})
   for (let i = 0; i < 6; i++) {
@@ -344,6 +347,40 @@ const berth = (k: Kit, near: number, open: boolean, number: string) => {
   // A reading lamp on the window post, under the upper bunk.
   k.cyl(0.03, 0.03, 0.05, BRASS, FACE - 0.09, 1.42, near - 0.1, {...thin, rz: PI / 2, seg: 10})
   k.cone(0.075, 0.1, k.mat('#ffd9a0', {emissive: '#ff9a40', power: 0.9}), FACE - 0.16, 1.45, near - 0.12, {...thin, seg: 14})
+}
+
+/** The curtain of one berth, drawn across it or gathered at its far post. */
+const berthCurtain = (k: Kit, parent: THREE.Object3D, near: number, open: boolean, number: string) => {
+  const far = near - BAY
+  const hang = (rows: [number, number, number][], folds: number) => {
+    k.add(cloth(rows, folds, 0.09), INDIGO, BERTH - 0.01, 0, 0, {parent, line: 0.45}).scale.x = -1
+    // A gold band near the hem.
+    const hem = rows.slice(0, 2).map(([y, from, to], i): [number, number, number] => [i ? y + 0.05 : y + 0.06, from - 0.004, to + 0.004])
+    hem[1][0] = hem[0][0] + 0.07
+    k.add(cloth(hem, folds, 0.096), BRASS, BERTH - 0.014, 0, 0, {parent, cast: false, outline: false}).scale.x = -1
+  }
+  if (open) return hang([[0.42, far + 0.08, far + 0.46], [1.0, far + 0.08, far + 0.4], [1.25, far + 0.08, far + 0.34], [1.6, far + 0.08, far + 0.5], [HEAD + 0.09, far + 0.06, far + 0.66]], 3)
+  hang([[0.42, far + 0.08, near - 0.08], [1.1, far + 0.06, near - 0.06], [HEAD + 0.09, far + 0.06, near - 0.06]], 11)
+  plate(k, number, 0.3, 0.3, '#3a2440', '#e8bd62', BERTH - 0.125, 1.95, (near + far) / 2, {parent, ry: -PI / 2})
+}
+
+/** All the berth curtains. They swing a little along the carriage as the train rocks. */
+const berthCurtains = (k: Kit) => {
+  const drapes = new THREE.Group()
+  k.root.add(drapes)
+  k.batch(() => {
+    berthCurtain(k, drapes, -1.3, true, 'BERTH 7')
+    berthCurtain(k, drapes, -3.5, false, '8')
+    berthCurtain(k, drapes, -5.7, false, '9')
+  }, drapes)
+  // Leaning the whole group, not turning it, keeps every hook on its rail.
+  drapes.matrixAutoUpdate = false
+  const hooks = HEAD + 0.09
+  k.tick(time => {
+    const lean = 0.009 * Math.sin(time * 1.9) + 0.006 * Math.sin(time * 3.1 + 1)
+    drapes.matrix.set(1, 0, 0, 0, 0, 1, 0, 0, 0, lean, 1, -lean * hooks, 0, 0, 0, 1)
+    drapes.matrixWorldNeedsUpdate = true
+  })
 }
 
 // --- The land outside ----------------------------------------------------------
@@ -443,6 +480,24 @@ const fields = (k: Kit) => {
 }
 
 const LOOP = 42
+/** How far along the loop the journey begins: with the sun clear in the window beside the dealer. */
+const START = 3
+
+/**
+ * A poplar with its foot at `y`, about five `size` tall: leafy lumps that climb to a point, each a
+ * little out of line. The low sun is behind it, so lit leaves show past the edge on the sun's side.
+ */
+const poplar = (k: Kit, x: number, y: number, z: number, size: number, o: Opt) => {
+  const shade = k.mat('#8c8440', {emissive: '#6a4a24', power: 0.35})
+  const lit = k.mat('#e8a844', {emissive: '#d8742c', power: 0.45})
+  k.cyl(0.07 * size, 0.12 * size, 1.4 * size, '#5a3440', x, y + 0.7 * size, z, {...o, seg: 6})
+  for (const [i, [up, r, tall, side]] of [[1.45, 0.42, 0.55, 0.08], [2.1, 0.5, 0.68, -0.11], [2.8, 0.45, 0.66, 0.1], [3.45, 0.35, 0.6, -0.07], [4.1, 0.22, 0.6, 0.03]].entries()) {
+    const leaf = (c: THREE.Material, dx: number, dz: number, by: number) =>
+      k.add(new THREE.SphereGeometry(r * by * size, 10, 8), c, x + dx * size, y + up * size, z + dz * size, {...o, ry: i}).scale.y = tall / r
+    leaf(shade, side * 0.5, side, 1)
+    leaf(lit, side * 0.5 - 0.13, side - 0.13, 0.9)
+  }
+}
 
 /** Everything that rushes past. It repeats every LOOP metres, so it can jump back unseen. */
 const land = (k: Kit) => {
@@ -456,17 +511,18 @@ const land = (k: Kit) => {
     for (const start of [14, 14 - LOOP]) {
       for (const {s, x, z, size, tall} of trees) {
         const at = start - z
+        if (tall) {
+          poplar(k, s * x, low, at, size * 1.35, o)
+          continue
+        }
         k.cyl(0.16 * size, 0.26 * size, 3 * size, '#5a3440', s * x, low + 1.5 * size, at, {...o, seg: 6})
         const leaf = (r: number, dx: number, dy: number, dz: number, c: Col, stretch = 1) => {
           k.add(new THREE.SphereGeometry(r * size, 12, 9), c, s * x + dx * size, low + dy * size, at + dz * size, o).scale.y = stretch
         }
-        if (tall) leaf(0.85, 0, 4, 0, '#7a7a3e', 3.2)
-        else {
-          leaf(1.35, 0, 3.3, 0, '#8f7a3a', 0.85)
-          leaf(1.0, 0.3, 2.9, 1.2, '#7a7a3e', 0.85)
-          leaf(0.95, -0.3, 2.8, -1.2, '#b0803c', 0.85)
-          leaf(0.8, 0, 4.2, 0.3, '#b0803c', 0.85)
-        }
+        leaf(1.35, 0, 3.3, 0, '#8f7a3a', 0.85)
+        leaf(1.0, 0.3, 2.9, 1.2, '#7a7a3e', 0.85)
+        leaf(0.95, -0.3, 2.8, -1.2, '#b0803c', 0.85)
+        leaf(0.8, 0, 4.2, 0.3, '#b0803c', 0.85)
       }
       // Straw bales, a fence, and a farmhouse with a solar roof on each side.
       for (const [s, x, z] of [[-1, 11, 5], [-1, 12.6, 6.6], [-1, 10.5, 25], [1, 11, 13], [1, 12.4, 15], [1, 10.8, 34]]) {
@@ -483,17 +539,16 @@ const land = (k: Kit) => {
     for (const s of [-1, 1]) for (const y of [0.55, 1.0]) k.box(0.05, 0.06, LOOP * 2, '#6e4440', s * 9.6, low + y, 14 - LOOP, {...o, outline: false})
   }, far)
 
-  // Close to the track: telegraph poles and poplars. Their shadows are the bars that sweep the table.
+  // Close to the track: telegraph poles, whose shadows are the bars that sweep the table, and a poplar
+  // in three gaps of every four. They stay low enough to show their tips, and leave the sun in the window.
   k.batch(() => {
     const o = {parent: near, line: 1.2}
-    for (let z = 14; z > 14 - LOOP * 2; z -= LOOP / 4) {
+    for (let i = 0; i < 8; i++) {
+      const z = 14 - (i * LOOP) / 4
       k.box(0.24, 8.4, 0.24, '#6a4238', -6.2, low + 4.2, z, o)
       for (const y of [6.4, 7.2]) k.box(1.7, 0.13, 0.13, '#6a4238', -6.2, low + y, z, {...o, cast: false})
       const p = z - LOOP / 8
-      for (const [at, r] of [[p - 1, 0.55], [p + 1.2, 0.42]]) {
-        k.cyl(0.12, 0.18, 1.8, '#5a3440', -7.4, low + 0.9, at, {...o, seg: 6})
-        k.add(new THREE.SphereGeometry(r, 12, 10), '#7a7a3e', -7.4, low + 4.6, at, o).scale.y = 3.4 / r
-      }
+      if (i % 4 !== 2) poplar(k, -7.4, low, p, 0.95 + (i % 4) * 0.04, {...o, line: 0.8})
       k.box(0.2, 8.4, 0.2, '#6a4238', 8, low + 4.2, p, {...o, cast: false})
       k.box(1.7, 0.13, 0.13, '#6a4238', 8, low + 6.4, p, {...o, cast: false})
     }
@@ -521,8 +576,8 @@ const land = (k: Kit) => {
 
   const ground = fields(k)
   k.tick((time, delta) => {
-    far.position.z = near.position.z = (time * SPEED) % LOOP
-    ground.offset.y = ((time * SPEED) / LOOP) % 1
+    far.position.z = near.position.z = (START + time * SPEED) % LOOP
+    ground.offset.y = ((START + time * SPEED) / LOOP) % 1
     for (const wheel of wheels) wheel.rotation.z += delta * 0.7
   })
 }
@@ -549,10 +604,13 @@ const dressTable = (k: Kit) => {
         for (const a of [-1, 1]) for (const b of [-1, 1]) k.cyl(0.014, 0.014, 0.014, DARK, sx * 1.12 + a * 0.1, 0.036, z + b * 0.1, {...quiet, seg: 6})
       }
     }
+    // The rail's shadow ends in saw teeth along the narrow top of the brass strip below it. This keeps that top in plain shade.
+    k.box(2.32, 0.002, 0.034, k.glow('#a8581c', 1), 0, 0.6412, 0.506, {parent: table, outline: false, cast: false})
     // The lamp every dining car has: brass foot, pleated shade, a fringe of beads.
     const [lx, lz] = [1.08, -0.24]
     k.add(loft([[top, 0.082, 0.082], [top + 0.014, 0.08, 0.08], [top + 0.03, 0.035, 0.035], [top + 0.06, 0.014, 0.014], [top + 0.1, 0.022, 0.022], [top + 0.13, 0.011, 0.011], [top + 0.24, 0.011, 0.011]], {power: 2, seg: 18, steps: 2}), BRASS, lx, 0, lz, o)
-    const shade = k.mat('#ffc08a', {emissive: '#ff8c40', power: 0.62})
+    k.foot(0.082, lx, 0.8, lz, o)
+    const shade = k.mat('#ffc08a', {emissive: '#ff9c48', power: 1.05})
     k.add(new THREE.CylinderGeometry(0.06, 0.125, 0.135, 20, 1), shade, lx, top + 0.285, lz, o)
     k.cyl(0.063, 0.063, 0.012, BRASS, lx, top + 0.355, lz, {...quiet, seg: 18})
     k.add(new THREE.TorusGeometry(0.125, 0.007, 6, 24), BRASS, lx, top + 0.218, lz, {...quiet, rx: PI / 2})
@@ -563,6 +621,7 @@ const dressTable = (k: Kit) => {
     }
     // Tea in a glass, in a railway glass-holder.
     const [gx, gz] = [-1.03, -0.06]
+    k.foot(0.062, gx, 0.8, gz, o)
     k.cyl(0.062, 0.062, 0.008, BRASS, gx, top + 0.005, gz, o)
     k.cyl(0.039, 0.035, 0.066, BRASS, gx, top + 0.042, gz, {...o, seg: 18})
     k.cyl(0.036, 0.036, 0.05, '#d9783a', gx, top + 0.09, gz, {...o, seg: 18})
@@ -571,11 +630,28 @@ const dressTable = (k: Kit) => {
     k.add(new THREE.TorusGeometry(0.026, 0.006, 6, 14), BRASS, gx + 0.058, top + 0.05, gz, quiet)
     k.limb([gx - 0.01, top + 0.1, gz], [gx + 0.034, top + 0.18, gz - 0.02], 0.0035, '#f6e4cc', quiet)
     k.box(0.03, 0.014, 0.022, LINEN, gx - 0.045, top + 0.016, gz + 0.03, {...quiet, ry: 0.4})
-    // The conductor's ticket punch.
-    for (const s of [-1, 1]) k.limb([0.79 + s * 0.016, top + 0.014, 0.2], [0.79 + s * 0.026, top + 0.014, 0.1], 0.007, '#cfc2c8', o)
-    k.box(0.036, 0.024, 0.06, '#cfc2c8', 0.79, top + 0.014, 0.215, o)
   }, table)
   ticket(k, table, 0.66, top, 0.1)
+  punch(k, table, 0.86, top, 0.1)
+}
+
+/** The conductor's ticket punch: pliers with crossed handles and a short jaw that has a slot for the ticket. */
+const punch = (k: Kit, table: THREE.Group, x: number, y: number, z: number) => {
+  const g = new THREE.Group()
+  g.position.set(x, y, z)
+  g.rotation.y = 0.5
+  table.add(g)
+  k.batch(() => {
+    const o = {parent: g, line: 0.3}
+    const steel = '#9c94a8'
+    for (const s of [-1, 1]) {
+      // One half: from the jaw, across the pivot, and out into a bowed handle. One half lies over the other.
+      const h = s > 0 ? 0.017 : 0.01
+      k.add(tube([[s * 0.009, h, -0.05], [s * 0.01, h, -0.024], [s * -0.004, h, 0.004], [s * -0.027, h, 0.03], [s * -0.041, h, 0.07], [s * -0.036, h, 0.13]], [0.008, 0.009, 0.009, 0.0075, 0.0075, 0.0065], 14, 5), steel, 0, 0, 0, o)
+      k.box(0.015, 0.022, 0.05, steel, s * 0.0085, 0.013, -0.062, {...o, ry: s * 0.06})
+    }
+    k.cyl(0.0125, 0.0125, 0.03, BRASS, 0, 0.015, -0.002, {...o, seg: 14})
+  }, g)
 }
 
 /** The player's ticket, folded once and punched. */
@@ -632,10 +708,10 @@ const dressDealer = (k: Kit) => {
     k.add(loft([[0.21, 0.218, 0.226, 0.002], [0.222, 0.219, 0.227, 0.002]], {power: 2, seg: 36}), '#8e3048', 0, 0, 0, {...small, ...lean, outline: false})
     const peak = new THREE.Shape()
     peak.absellipse(0, 0, 0.158, 0.172, PI * 0.12, PI * 0.88, false, 0)
-    peak.quadraticCurveTo(-0.13, 0.262, 0, 0.272)
-    peak.quadraticCurveTo(0.13, 0.262, Math.cos(PI * 0.12) * 0.158, Math.sin(PI * 0.12) * 0.172)
-    const cut = new THREE.ExtrudeGeometry(peak, {depth: 0.011, bevelEnabled: false, curveSegments: 14}).rotateX(PI / 2)
-    k.add(cut, '#2e2848', 0, 0.126, 0.006, {...o, rx: 0.2, line: 0.5})
+    peak.quadraticCurveTo(-0.16, 0.268, 0, 0.274)
+    peak.quadraticCurveTo(0.16, 0.268, Math.cos(PI * 0.12) * 0.158, Math.sin(PI * 0.12) * 0.172)
+    const cut = new THREE.ExtrudeGeometry(peak, {depth: 0.014, bevelEnabled: false, curveSegments: 14}).rotateX(PI / 2)
+    k.add(cut, '#2e2848', 0, 0.118, 0.006, {...o, rx: 0.11, line: 0.5})
     // The badge: a wheel with wings.
     k.cyl(0.026, 0.026, 0.014, BRASS, 0, 0.176, 0.212, {...small, rx: PI / 2 - 0.25, seg: 18})
     k.cyl(0.015, 0.015, 0.017, '#8e3048', 0, 0.176, 0.213, {...small, outline: false, rx: PI / 2 - 0.25, seg: 14})
@@ -670,7 +746,7 @@ export const sunsetSleeperCar: SceneDef = {
   key: {color: '#ffb05c', power: 3.8, pos: [-7, 1.75, -7], area: 8.8},
   exposure: 1.12,
   bloom: [0.4, 0.5, 1],
-  floor: 0.1,
+  floor: 0.15,
   outline: ['#26142a', 0.011],
   table: {
     shape: 'rect', felt: '#b2665e', rim: '#a8683f', leg: '#7a4836', line: '#ffd58a',
@@ -698,7 +774,7 @@ export const sunsetSleeperCar: SceneDef = {
     },
   },
   dealer: {
-    head: 'human', hat: 'none', outfit: 'coat', expression: 'warm', facialHair: 'moustache',
+    head: 'human', hat: 'none', outfit: 'coat', expression: 'warm', facialHair: 'moustache', fringe: false,
     skin: '#d99a72', cloth: NAVY, accent: '#8e3048', hair: '#e2d6cc', eye: '#3a2430', gloves: '#f6ecdc', metal: BRASS,
   },
   cardBack: '#9a2f4c',
@@ -733,11 +809,14 @@ export const sunsetSleeperCar: SceneDef = {
       berth(k, -5.7, false, '9')
 
       // Luggage waiting by the wall on the left.
-      suitcase(k, -2.1, 0.02, 0.1, [0.95, 0.42, 0.5], '#5a7a8a', PI / 2)
-      suitcase(k, -2.12, 0.45, 0.14, [0.68, 0.24, 0.42], LEATHER, PI / 2 + 0.12)
-      suitcase(k, -2.18, 0.02, -0.85, [0.62, 0.5, 0.24], PLUM, PI / 2 - 0.1)
+      nook(k, -2.1, 0.1, 0.5, 0.95)
+      nook(k, -2.18, -0.85, 0.24, 0.62, -0.1)
+      suitcase(k, -2.1, 0.002, 0.1, [0.95, 0.42, 0.5], '#5a7a8a', PI / 2)
+      suitcase(k, -2.12, 0.432, 0.14, [0.68, 0.24, 0.42], LEATHER, PI / 2 + 0.12)
+      suitcase(k, -2.18, 0.002, -0.85, [0.62, 0.5, 0.24], PLUM, PI / 2 - 0.1)
       // A window seat on the right, with cushions, a blanket and a book left open.
-      k.box(0.6, 0.36, 2, WOOD, 2.12, 0.2, -0.2, {line: 0.8})
+      nook(k, 2.12, -0.2, 0.6, 2)
+      k.box(0.6, 0.38, 2, WOOD, 2.12, 0.19, -0.2, {line: 0.8})
       for (const at of [-0.5, 0.5]) k.box(0.03, 0.22, 0.84, PALE, 1.81, 0.2, -0.2 + at, {cast: false, line: 0.5})
       pad(k, 0.64, 0.14, 1.98, PLUM, 2.11, 0.45, -0.2, {line: 0.8})
       pad(k, 0.14, 0.38, 0.42, INDIGO, 2.3, 0.7, -0.8, {rz: -0.25, line: 0.8})
@@ -745,15 +824,17 @@ export const sunsetSleeperCar: SceneDef = {
       for (let i = 0; i < 3; i++) pad(k, 0.44, 0.07, 0.5, [INDIGO, LINEN, INDIGO][i], 2.08, 0.56 + i * 0.065, 0.42, {line: 0.6})
       for (const s of [-1, 1]) k.box(0.2, 0.02, 0.15, LINEN, 2.02, 0.545, -0.02 + s * 0.075, {rx: s * -0.14, line: 0.5, cast: false})
     })
+    berthCurtains(k)
     dressTable(k)
     dressDealer(k)
     paintSky(k)
     land(k)
 
-    // The lamp on the table, the ceiling lamps, and the one in the open berth.
-    k.point('#ffbe80', 0.7, 1.08, 1.1, -0.24, 3)
-    k.point('#ffcf9a', 1.5, 0, 2.2, -4.6, 7)
-    k.point('#ffb870', 0.9, 2.1, 1.35, -1.6, 2.6)
+    // The lamp on the table and the one in the open berth light pools with crisp edges. The ceiling lamps
+    // share a weak fill, and their pools are painted on the ceiling.
+    k.point('#ffbe80', 2.2, 1.08, 1.1, -0.24, 1, {step: true})
+    k.point('#ffcf9a', 0.9, 0, 2.2, -4.6, 7)
+    k.point('#ffb870', 2, 2.1, 1.35, -1.6, 1, {step: true})
     // What the ceiling lamps over the table give the dealer's face.
     k.point('#ffd2a6', 0.75, 0.35, 1.95, -0.62, 2.4)
     k.particles(70, '#ffdca0', 0.022, [-0.6, 1.7, -2], [3.4, 1.8, 5], [0.03, -0.012, 0.06], {sway: 0.05, add: true, opacity: 0.6})

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
-import {loft, tube} from '../shapes.ts'
+import {chestOf} from '../dealer.ts'
+import {drape, frontOf, loft, tube} from '../shapes.ts'
 import {edgeOf} from '../table.ts'
 import {PI, base} from './props.ts'
 
@@ -234,7 +235,7 @@ void main() {
 }
 
 /** Laid rope along a line of points: slanting strands, each with its own thin outline. */
-const rope = (k: Kit, points: THREE.Vector3[], r: number, o: {parent?: THREE.Object3D; c?: Col; closed?: boolean} = {}) => {
+const rope = (k: Kit, points: THREE.Vector3[], r: number, o: {parent?: THREE.Object3D; c?: Col; closed?: boolean; cast?: boolean} = {}) => {
   const curve = new THREE.CatmullRomCurve3(points, o.closed ?? false)
   const count = Math.max(2, Math.round(curve.getLength() / (r * 1.5)))
   const strand = new THREE.SphereGeometry(1, 7, 5)
@@ -245,15 +246,25 @@ const rope = (k: Kit, points: THREE.Vector3[], r: number, o: {parent?: THREE.Obj
     // Strands lean the same way all along, which is what makes it read as twisted.
     const lean = t.clone().addScaledVector(across.normalize(), 0.35).addScaledVector(new THREE.Vector3(0, 1, 0), 0.75).normalize()
     const at = curve.getPointAt(i / count)
-    const mesh = k.add(strand, o.c ?? ROPE, at.x, at.y, at.z, {parent: o.parent, line: 0.22, cast: false})
+    const mesh = k.add(strand, o.c ?? ROPE, at.x, at.y, at.z, {parent: o.parent, line: 0.22, cast: o.cast ?? false})
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lean)
     mesh.scale.set(r * 0.8, r * 1.5, r * 0.8)
   }
 }
 
-/** A coil of rope lying flat, one turn inside another. */
-const coil = (k: Kit, x: number, y: number, z: number, r: number, turns: number) => {
-  for (let i = 0; i < turns; i++) k.add(new THREE.TorusGeometry(r - (i % 2) * 0.012, 0.024, 8, 26), i % 2 ? ROPE : '#b3966a', x + (i % 3) * 0.008, y + 0.026 + i * 0.04, z, {rx: PI / 2, line: 0.4})
+/** A coil of rope on the deck: one laid rope wound round and up, with its loose end trailing off towards `tail`. */
+const coil = (k: Kit, x: number, z: number, r: number, turns: number, tail: number) => {
+  const thick = 0.027
+  const points: THREE.Vector3[] = []
+  const at = (a: number, far: number, y: number) => points.push(new THREE.Vector3(x + Math.cos(a) * far, y, z + Math.sin(a) * far))
+  // The loose end comes in along the deck and curls into the first turn.
+  for (const [back, far] of [[1.25, 2.2], [0.95, 1.85], [0.6, 1.45], [0.28, 1.14]]) at(tail - back, r * far, thick)
+  for (let i = 0; i <= turns * 12; i++) {
+    const a = (i / 12) * PI * 2
+    // No turn lies exactly on the one below.
+    at(tail + a, r + Math.sin(a * 0.37 + r * 40) * 0.012, thick + (i / 12) * thick * 1.55)
+  }
+  rope(k, points, thick, {cast: true})
 }
 
 /** A jar of glowing plankton in a rope sling, which is what lights this pier. */
@@ -406,6 +417,8 @@ const pier = (k: Kit) => {
   }
   for (const x of [-2.3, 0, 2.3]) k.box(0.16, 0.2, 6.3, POST, x, -0.16, -0.45, {line: 0.8, cast: false})
   k.box(5.2, 0.17, 0.08, POST, 0, -0.14, -3.66, {line: 0.8, cast: false})
+  // Beside the seat an edge beam closes the slots between the uneven board ends, where bright water showed as slivers.
+  for (const x of [-2.69, 2.69]) k.box(0.18, 0.1, 1.9, POST, x, -0.12, 1.92, {line: 0.8, cast: false})
 
   for (const side of [-1, 1]) {
     const x = side * 2.5
@@ -451,8 +464,8 @@ const pier = (k: Kit) => {
   }
   crate(-2.02, -1.0, 0, 1, 0.28)
   crate(2.05, 0.2, 0, 0.85, -0.2)
-  coil(k, -1.98, 0, -0.18, 0.2, 5)
-  coil(k, 1.95, 0, -0.62, 0.17, 4)
+  coil(k, -1.98, -0.18, 0.18, 3, 1.9)
+  coil(k, 1.95, -0.62, 0.17, 3, 3.5)
 
   // The dealer's air pump: a brass drum on a wooden stand with a wheel on its side.
   k.rbox(0.62, 0.1, 0.5, '#7d6449', 1.85, 0.06, -2.35)
@@ -523,17 +536,18 @@ const dressTable = (k: Kit) => {
       for (const s of [-1, 1]) k.cyl(0.011, 0.013, 0.04, BRASS, s * 0.024, 0, 0, {...p, rx: PI / 2, seg: 10})
       k.add(tube([[-0.088, 0.012, 0.018], [-0.04, 0, 0.024], [0.04, 0, 0.024], [0.088, 0.012, 0.018]], [0.008, 0.014, 0.014, 0.008], 10), BRASS, 0, 0, 0, p)
     }
-    // The barrel.
-    k.add(loft([[0.016, 0.42, 0.42], [0.3, 0.49, 0.49], [0.6, 0.43, 0.43]], {power: 2, seg: 40}), '#7b5c42', 0, 0, cz, on)
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * PI * 2
-      const seam = [[0.03, 0.424], [0.16, 0.468], [0.3, 0.49], [0.45, 0.472], [0.59, 0.434]].map(([y, r]): Vec => [Math.cos(a) * r, y, cz + Math.sin(a) * r])
+    // The barrel. It bulges wide and low, or the frame would hide all of it from the seat.
+    k.add(loft([[0.016, 0.56, 0.56], [0.26, 0.62, 0.62], [0.6, 0.5, 0.5]], {power: 2, seg: 40}), '#7b5c42', 0, 0, cz, on)
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * PI * 2
+      const seam = [[0.02, 0.562], [0.14, 0.604], [0.26, 0.62], [0.43, 0.578], [0.59, 0.504]].map(([y, r]): Vec => [Math.cos(a) * r, y, cz + Math.sin(a) * r])
       k.add(tube(seam, seam.map(() => 0.006), 6, 3), '#43332a', 0, 0, 0, {...on, outline: false, cast: false})
     }
-    for (const [y, r] of [[0.07, 0.45], [0.2, 0.488], [0.42, 0.485], [0.55, 0.455]]) k.cyl(r, r, 0.045, BRASS, 0, y, cz, {...small, seg: 40, line: 0.5})
+    for (const [y, r] of [[0.13, 0.607], [0.4, 0.594], [0.54, 0.534]]) k.cyl(r, r, 0.045, BRASS, 0, y, cz, {...small, seg: 40, line: 0.5})
 
     // A storm lamp, the only warm light on the pier.
     const [x, y, z] = [0.7, 0.8, 0.02]
+    k.foot(0.062, x, y, z, {parent: table, line: 0.4})
     k.cyl(0.05, 0.062, 0.035, '#8a5a28', x, y + 0.02, z, {...small, seg: 20, cast: true})
     k.cyl(0.028, 0.045, 0.02, '#5e3c1e', x, y + 0.047, z, {...small, seg: 18})
     k.cyl(0.034, 0.038, 0.09, k.glow('#ff9d3c', 1.15), x, y + 0.1, z, {...small, outline: false, seg: 16})
@@ -572,6 +586,58 @@ const dressTable = (k: Kit) => {
   })
 }
 
+/**
+ * A starfish that clings to the helmet. Every point is laid on the copper, so no arm sinks in or lifts off,
+ * and its ink is a flat dark star underneath, a line wider all round.
+ */
+const starfish = (k: Kit, head: THREE.Object3D) => {
+  const copper = frontOf([[-0.1, 0.182, 0.182], [0, 0.198, 0.198], [0.1, 0.17, 0.17], [0.165, 0.1, 0.1], [0.192, 0.03, 0.03]], 2)
+  const out = new THREE.Vector3(-0.62, 0.68, 0.55).normalize()
+  const right = new THREE.Vector3(0, 1, 0).cross(out).normalize()
+  const up = out.clone().cross(right)
+  /** The place `u`, `v` across the star, `lift` clear of the copper. */
+  const on = (u: number, v: number, lift: number): Vec => {
+    const d = out.clone().multiplyScalar(0.2).addScaledVector(right, u).addScaledVector(up, v).normalize()
+    let [low, high] = [0.12, 0.24]
+    for (let i = 0; i < 18; i++) {
+      const r = (low + high) / 2
+      if (r * d.z < copper(r * d.x, r * d.y)) low = r
+      else high = r
+    }
+    return d.multiplyScalar(low + lift).toArray()
+  }
+  const [around, rows] = [60, 6]
+  const reach = (a: number) => 0.027 + 0.041 * (0.5 + 0.5 * Math.cos(a * 5)) ** 1.5
+  const star = (wider: number, height: number, lift: number) => {
+    const positions: number[] = [...on(0, 0, lift + height)]
+    const index: number[] = []
+    for (let j = 1; j <= rows; j++) {
+      const t = j / rows
+      for (let i = 0; i < around; i++) {
+        const a = (i / around) * PI * 2
+        const r = (reach(a) + wider) * t
+        positions.push(...on(Math.cos(a + 0.3) * r, Math.sin(a + 0.3) * r, lift + height * Math.sqrt(1 - t * t)))
+        const [b, n] = [1 + (j - 1) * around, (i + 1) % around]
+        if (j === 1) index.push(0, 1 + i, 1 + n)
+        else index.push(b - around + i, b + i, b + n, b - around + i, b + n, b - around + n)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(index)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+  const p = {parent: head, outline: false, cast: false}
+  k.add(star(0.0048, 0, 0.003), k.glow(k.ink.color.getStyle(), 1), 0, 0, 0, p)
+  k.add(star(0, 0.014, 0.004), '#f3cf7c', 0, 0, 0, p)
+  k.ball(0.0055, '#fff3cf', ...on(0, 0, 0.018), p)
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * PI * 2 + 0.3
+    for (const [r, lift] of [[0.021, 0.0165], [0.04, 0.013]]) k.ball(0.0042, '#fff3cf', ...on(Math.cos(a) * r, Math.sin(a) * r, lift), p)
+  }
+}
+
 /** An old harbour diver: patched canvas, lead at the belt, a hose to the pump, and a starfish that came up with him. */
 const dressDealer = (k: Kit) => {
   const {body, head} = k.dealer!
@@ -579,8 +645,8 @@ const dressDealer = (k: Kit) => {
     const p = {parent: head, cast: false, line: 0.4}
     const dark = '#6e3f26'
     // The guard over the window. Its bars leave the eyes clear.
-    for (const s of [-1, 1]) k.limb([s * 0.07, -0.076, 0.213], [s * 0.07, 0.076, 0.213], 0.0055, dark, {...p, line: 0.3})
-    k.limb([-0.088, 0.054, 0.213], [0.088, 0.054, 0.213], 0.0055, dark, {...p, line: 0.3})
+    for (const s of [-1, 1]) k.limb([s * 0.07, -0.076, 0.223], [s * 0.07, 0.076, 0.223], 0.0055, dark, {...p, line: 0.3})
+    k.limb([-0.088, 0.054, 0.223], [0.088, 0.054, 0.223], 0.0055, dark, {...p, line: 0.3})
     // A hinge on one side of the window and a wing nut on the other.
     k.rbox(0.03, 0.06, 0.03, dark, -0.135, 0, 0.185, p)
     k.cyl(0.012, 0.012, 0.04, BRASS, 0.135, 0, 0.19, {...p, rx: PI / 2, seg: 10})
@@ -591,18 +657,7 @@ const dressDealer = (k: Kit) => {
     }
     // A band riveted over the crown.
     k.add(new THREE.TorusGeometry(0.188, 0.011, 8, 28, PI * 0.8), dark, 0, 0, -0.02, {...p, rz: PI * 0.1})
-    // The starfish.
-    const star = new THREE.Group()
-    const out = new THREE.Vector3(-0.62, 0.68, 0.55).normalize()
-    star.position.copy(out).multiplyScalar(0.196)
-    star.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), out)
-    head.add(star)
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * PI * 2 + 0.3
-      const [c, s] = [Math.cos(a), Math.sin(a)]
-      k.add(tube([[0, 0, 0.006], [c * 0.03, s * 0.03, 0.004], [c * 0.062, s * 0.062, -0.012]], [0.018, 0.015, 0.006], 8), '#f3cf7c', 0, 0, 0, {...p, parent: star})
-      for (const r of [0.018, 0.036]) k.ball(0.0045, '#fff3cf', c * r, s * r, 0.021 - r * 0.16, {...p, parent: star, outline: false})
-    }
+    starfish(k, head)
     // Barnacles by the collar.
     for (const [x, y, r] of [[0.12, -0.12, 0.018], [0.145, -0.09, 0.013], [0.095, -0.135, 0.012]]) {
       k.cyl(r * 0.5, r, r * 1.1, PALE, x, y, Math.sqrt(0.034 - x * x) * 0.98, {...p, rx: PI / 2 - 0.3, ry: 0.6, seg: 8, line: 0.3})
@@ -621,11 +676,21 @@ const dressDealer = (k: Kit) => {
     // Lead weights on the belt.
     const belt = (x: number) => 0.154 * (1 - Math.abs(x / 0.212) ** 2.5) ** 0.4
     for (const x of [-0.15, -0.085, 0.095, 0.16]) k.rbox(0.05, 0.08, 0.03, '#8b9aa6', x, 0.925, belt(x) + 0.012, {...p, ry: x * 2.2})
-    // A pressure gauge clipped to the chest, and patches on the canvas.
-    k.cyl(0.033, 0.033, 0.018, BRASS, -0.145, 1.16, 0.135, {...p, rx: PI / 2, ry: -0.4, seg: 20})
-    k.cyl(0.025, 0.025, 0.021, PALE, -0.146, 1.16, 0.137, {...p, rx: PI / 2, ry: -0.4, seg: 18, outline: false})
-    k.box(0.004, 0.02, 0.003, CORAL, -0.149, 1.166, 0.15, {...p, rz: 0.7, outline: false})
-    k.rbox(0.07, 0.06, 0.01, '#8d7348', 0.15, 1.08, 0.12, {...p, ry: 0.55, rz: 0.12})
+    // A rolled edge along the bottom of the copper collar. The lapels go in under it.
+    k.add(loft([[1.277, 0.231, 0.179], [1.297, 0.236, 0.184], [1.317, 0.231, 0.179]], {power: 2.5, seg: 40}), '#8a4a2a', 0, 0, 0.004, {...p, line: 0.5})
+    // Seen from above, its own outline is lost behind it below and in the copper above, so both lines are drawn as bands.
+    for (const y of [1.2715, 1.317]) k.add(loft([[y, 0.2315, 0.1795], [y + 0.005, 0.2315, 0.1795]], {power: 2.5, seg: 40}), k.glow(k.ink.color.getStyle(), 1), 0, 0, 0.004, {...p, outline: false})
+    // A pressure gauge clipped to the chest, turned the way the chest turns, and a patch sewn over the coat's edge.
+    const front = chestOf(k.def.dealer)
+    const gauge = new THREE.Group()
+    gauge.position.set(-0.148, 1.142, front(-0.148, 1.142) + 0.014)
+    gauge.rotation.y = -0.4
+    body.add(gauge)
+    const g = {...p, parent: gauge, rx: PI / 2}
+    k.cyl(0.031, 0.031, 0.016, BRASS, 0, 0, 0, {...g, seg: 24})
+    k.cyl(0.023, 0.023, 0.018, PALE, 0, 0, 0.001, {...g, seg: 20, outline: false})
+    k.box(0.004, 0.02, 0.003, CORAL, -0.003, 0.004, 0.0105, {...p, parent: gauge, rz: 0.7, outline: false})
+    k.add(drape(front, [[1.052, 0.112, 0.17], [1.112, 0.117, 0.178]], 0.019, 0.004), '#8d7348', 0, 0, 0, p)
   }, body)
   // The rest of the hose lies on the deck between the diver and the pump.
   k.batch(() => {
@@ -640,7 +705,7 @@ export const tidalLagoon: SceneDef = {
   mood: 'A pier at night over glowing water. Calm, cold, a little lonely.',
   sky: ['#050b22', '#17507a', '#1b5a7c'],
   fog: ['#164a6c', 0.017],
-  hemi: ['#5c8cc8', '#1f5a68', 0.85],
+  hemi: ['#5c8cc8', '#1f5a68', 1],
   // The moon that lights the pier stands on the same side as the painted one, but higher, so shadows stay short.
   key: {color: '#b4d0ff', power: 2.3, pos: [4.2, 5.4, -7.4]},
   bloom: [0.4, 0.45, 1],
@@ -659,6 +724,13 @@ export const tidalLagoon: SceneDef = {
     chipMark: '#f4ecd8',
     // The felt is a sea chart: depth lines, a compass rose under the bet, and waves along the edge.
     paint: c => {
+      // The storm lamp's pool of light, cut in two flat rings like everything else here.
+      for (const [r, color] of [[262, '#2f5c55'], [158, '#6b6a4c']] as const) {
+        c.fillStyle = color
+        c.beginPath()
+        c.arc(700, 20, r, 0, PI * 2)
+        c.fill()
+      }
       c.strokeStyle = '#1c6f74'
       for (const [x, y, r] of [[-820, -620, 90], [820, 60, 110], [430, -1050, 80]]) {
         for (let n = 0; n < 5; n++) {
@@ -817,8 +889,9 @@ export const tidalLagoon: SceneDef = {
       })
     for (const s of [-1, 1]) shines.push({at: [s * 2.5, 1.6, -1.8], wide: 0.16, color: rgb('#8ff5e6')})
     shines.push({at: [-6.1, 0.87, -3.3], wide: 0.16, color: amber}, {at: [7.0, 0.9, -9.4], wide: 0.2, color: rgb('#ff7a50')})
+    // The posts beside the seat get no foam: the deck hides it.
     const posts: Vec[] = []
-    for (const x of [-2.5, 2.5]) for (let i = 0; i < 4; i++) posts.push([x, 1.6 - i * 1.7, 0.1])
+    for (const x of [-2.5, 2.5]) for (let i = 1; i < 4; i++) posts.push([x, 1.6 - i * 1.7, 0.1])
     posts.push([-2.72, 0.42, 0.03], [-2.72, 0.86, 0.03], [7.0, -9.4, 0.46])
     for (const [x, z, s, turn, o] of huts.slice(0, 6)) {
       const ry = Math.atan2(-x, EYE_Z - z) + turn
@@ -830,8 +903,8 @@ export const tidalLagoon: SceneDef = {
     water(k, shines, posts, [[-3.9, -6.3, 0.42], [-5.7, -5.2, 0.3], [-2.4, -8.2, 0.34], [4.3, -4.2, 0.42], [5.8, -2.9, 0.3], [2.6, -7.0, 0.32], [-5.6, 0.0, 0.36], [4.6, 0.3, 0.34]])
 
     // What each lamp throws on the things near it.
-    for (const x of [-2.5, 2.5]) k.point('#7fe8dc', 1.5, x * 0.96, 1.6, -1.8, 6)
-    k.point(AMBER, 5, -4.2, 1.9, -9.6, 6)
+    for (const x of [-2.5, 2.5]) k.point('#7fe8dc', 8, x * 0.96, 1.6, -1.8, 0.9, {step: true})
+    k.point(AMBER, 4, -4.2, 1.9, -9.6, 3, {step: true})
 
     // Sparks of plankton lifting off the water by the pier.
     k.particles(70, '#9ff5ee', 0.035, [0, 0.3, -3.5], [13, 1.6, 10], [0.02, 0.05, 0], {sway: 0.12, add: true, opacity: 0.75})

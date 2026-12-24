@@ -1,12 +1,15 @@
 import * as THREE from 'three'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
-import {drape, frontOf, loft, tube, type Hem, type Ring} from '../shapes.ts'
+import {chestOf} from '../dealer.ts'
+import {celShade} from '../shading.ts'
+import {drape, loft, ribbon, tube, type Front, type Hem, type Ring} from '../shapes.ts'
 import {edgeOf} from '../table.ts'
 import {base, orb, PI} from './props.ts'
 
 // The palette: honeyed light, lilac shade, teal solar glass and a lot of green.
 const GREENS = ['#2f7d4f', '#58a544', '#a3cc4c']
 const [WOOD, WOOD_DARK] = ['#b57c48', '#8a5a38']
+const STRAW = '#f0cf86'
 const [CREAM, CLAY, TEAL, GLASS, BRASS, MARIGOLD] = ['#efe6d2', '#c9603c', '#2b7f86', '#2f6ea8', '#d2a04a', '#f6a92c']
 
 /** Where the sun stands: right of the dealer, clear of the title box. `turn` and `up` are angles from the player's eye. */
@@ -34,8 +37,9 @@ export const rooftopGarden: SceneDef = {
     paint: c => paintFelt(c),
   },
   dealer: {
-    head: 'human', hat: 'none', skin: '#c88a62', cloth: '#f3e8d0', accent: '#ee7a3c', hair: '#5a2c22', eye: '#2f5a3a',
-    expression: 'warm', outfit: 'vest', neck: 'scarf', shirt: '#fff6e2', metal: BRASS, hairStyle: 'bob',
+    head: 'human', hat: 'none', skin: '#c88a62', cloth: '#f3e8d0', accent: MARIGOLD, hair: '#6b3440', eye: '#2f5a3a',
+    // Her curls and her neckerchief are made below.
+    expression: 'warm', outfit: 'vest', neck: 'none', shirt: '#fff6e2', metal: BRASS, hairStyle: 'short', fringe: false,
   },
   cardBack: '#d9652e',
   cardArt: c => paintBack(c),
@@ -53,6 +57,7 @@ export const rooftopGarden: SceneDef = {
     })
     dressTable(k, leaf)
     dressDealer(k, leaf)
+    sunOnDealer(k)
     skyTraffic(k)
     // The globe hanging over the table, lit early.
     k.point('#ffd79a', 1.5, 0.1, 2.2, -0.45, 6)
@@ -340,7 +345,7 @@ const roof = (k: Kit) => {
     k.box(length + 0.3, 0.26, 0.3, CREAM, x, 0.13, z, {ry})
     k.box(length + 0.34, 0.05, 0.36, CLAY, x, 0.28, z, {ry, line: 0.7})
     k.box(length + 0.16, 0.07, 0.15, WOOD, x, 1.02, z, {ry})
-    for (let i = 0; i < 4; i++) k.box(length, 0.014, 0.014, '#5b6f78', x, 0.44 + i * 0.14, z, {ry, outline: false})
+    for (let i = 0; i < 2; i++) k.box(length, 0.024, 0.024, '#5b6f78', x, 0.52 + i * 0.24, z, {ry, outline: false})
     const posts = Math.round(length / 1.45)
     for (let i = 0; i <= posts; i++) k.box(0.07, 0.74, 0.07, WOOD_DARK, a[0] + ((b[0] - a[0]) * i) / posts, 0.65, a[1] + ((b[1] - a[1]) * i) / posts, {ry, line: 0.8})
   }
@@ -592,7 +597,7 @@ const garden = (k: Kit, leaf: Leaf) => {
   tree(3.55, -4.2, 1.3, 0.36, GREENS, '#ffd23c')
   tree(-3.95, -4.55, 1.2, 0.34, ['#4f7f6a', '#7fa884', '#b4cfa0'], null)
 
-  sunCatcher(k, -2.75, -3.9, 1.72, 0.66)
+  sunCatcher(k, -2.75, -3.9, 1.52, 0.66)
   sunCatcher(k, -4.55, -3.4, 2.3, 0.72)
 
   // The kitchen garden down the left side.
@@ -615,6 +620,8 @@ const garden = (k: Kit, leaf: Leaf) => {
   k.cone(0.06, 0.07, BRASS, -2.32, 0.38, -1.275, {rz: 2, seg: 14, line: 0.5})
   k.add(new THREE.TorusGeometry(0.12, 0.014, 8, 22, PI), TEAL, -2.79, 0.29, -1.35, {rz: 0.5, line: 0.5})
   const [bx, bz] = [-3.3, -0.35]
+  // A lining, so that no thread of sun falls through between the boards.
+  k.box(0.57, 0.2, 0.37, WOOD_DARK, bx, 0.14, bz, {outline: false})
   for (const y of [0.09, 0.2]) {
     for (const dz of [-0.2, 0.2]) k.box(0.62, 0.085, 0.022, WOOD, bx, y, bz + dz, {line: 0.6})
     for (const dx of [-0.3, 0.3]) k.box(0.022, 0.085, 0.4, WOOD, bx + dx, y, bz, {line: 0.6})
@@ -662,7 +669,7 @@ const greenhouse = (k: Kit, leaf: Leaf) => {
   }
   k.box(w + 0.12, 0.07, 0.07, TEAL, 0, peak + 0.02, 0, o)
   // Glass: pale panes to see through, and solar cells on every other bay of the roof.
-  const glass = k.mat('#bfe6e4', {opacity: 0.2})
+  const glass = k.mat('#bfe6e4', {opacity: 0.26})
   k.add(new THREE.PlaneGeometry(w, h - 0.4), glass, 0, (h + 0.4) / 2, d / 2, {parent: g})
   const slope = Math.atan2(peak - h, d / 2)
   const run = Math.hypot(peak - h, d / 2)
@@ -677,6 +684,18 @@ const greenhouse = (k: Kit, leaf: Leaf) => {
     for (let n = 1; n < 6; n++) k.box(0.52, 0.004, 0.012, CELL_LINE, x, 0.057, (n / 6 - 0.5) * run * 0.92, {...fine, parent: pitched})
     for (const dx of [-0.13, 0, 0.13]) k.box(0.012, 0.004, run * 0.9, CELL_LINE, x + dx, 0.057, 0, {...fine, parent: pitched})
   }
+  // The sky caught in the panes, in slanting streaks: a broad one and a narrow one on some of the bays.
+  const streaks: number[] = []
+  for (const [bay, low, high] of [[0, 0.45, 0.92], [1, 1.02, 1.5], [2, 0.45, 0.92], [3, 1.02, 1.5], [4, 0.45, 0.92], [4, 1.02, 1.5]]) {
+    const from = -w / 2 + (bay / 5) * w + 0.06
+    for (const [at, wide] of [[0, 0.13], [0.18, 0.05]]) {
+      const [a, b, lean] = [from + at, from + at + wide, 0.24]
+      streaks.push(a, low, 0, b, low, 0, b + lean, high, 0, a, low, 0, b + lean, high, 0, a + lean, high, 0)
+    }
+  }
+  const shine = new THREE.BufferGeometry()
+  shine.setAttribute('position', new THREE.Float32BufferAttribute(streaks, 3))
+  k.add(shine, k.glow('#fff1d8', 1, {opacity: 0.42}), 0, 0, d / 2 + 0.004, {...fine, receive: false})
   // Staging inside, crowded with seedlings under warm lamps.
   k.box(w - 0.2, 0.04, 0.5, WOOD, 0, 0.86, 0.1, o)
   k.box(w - 0.2, 0.04, 0.3, WOOD, 0, 1.3, -0.35, o)
@@ -718,11 +737,11 @@ const dressTable = (k: Kit, leaf: Leaf) => {
   const o = {parent: k.table, line: 0.5, cast: false}
   const plain = {parent: k.table, outline: false, cast: false}
   k.batch(() => {
-    // Slats round the frame and solar tiles let into the rail, spaced by distance along the edge.
+    // Solar tiles let into the rail, and slats round the frame, both placed by distance along the edge.
     const edge = edgeOf('half')
     let run = 0
-    let slat = 0
     let tile = 0
+    const stops: number[] = []
     edge.forEach((p, i) => {
       const next = edge[(i + 1) % edge.length]
       const length = Math.hypot(next.x - p.x, next.z - p.z)
@@ -730,12 +749,7 @@ const dressTable = (k: Kit, leaf: Leaf) => {
         const t = (at - run) / length
         return [p.x + (next.x - p.x) * t + p.nx * out, p.z + (next.z - p.z) * t + p.nz * out, Math.atan2(p.nx, p.nz)]
       }
-      for (; slat * 0.09 < run + length; slat++) {
-        // Every fourth place already has one of the table's own blocks.
-        if (slat % 4 === 0) continue
-        const [x, z, ry] = along(slat * 0.09, -0.032)
-        k.box(0.078, 0.115, 0.014, slat % 2 ? '#a87246' : '#c08a52', x, 0.7, z, {...o, ry})
-      }
+      stops.push(run)
       for (; tile * 0.36 + 0.18 < run + length; tile++) {
         const [x, z, ry] = along(tile * 0.36 + 0.18, -0.065)
         // The brass is its own border; an ink line would hang over the curve of the rail.
@@ -745,8 +759,32 @@ const dressTable = (k: Kit, leaf: Leaf) => {
       }
       run += length
     })
-    // A pot of mint and a glass of iced tea, at the player's right.
-    const [px, pz] = [0.84, -0.06]
+    /** A place on the frame, facing straight out from the curve there and not from the nearest corner. */
+    const onFrame = (at: number, out: number): [number, number, number] => {
+      let i = stops.length - 1
+      while (stops[i] > at) i--
+      const [p, next] = [edge[i], edge[(i + 1) % edge.length]]
+      const t = (at - stops[i]) / ((stops[i + 1] ?? run) - stops[i])
+      const [nx, nz] = [p.nx + (next.nx - p.nx) * t, p.nz + (next.nz - p.nz) * t]
+      return [p.x + (next.x - p.x) * t + nx * out, p.z + (next.z - p.z) * t + nz * out, Math.atan2(nx, nz)]
+    }
+    // A brass block over each of the table's own, and equal slats filling the space from one to the next.
+    const [block, gap] = [0.056, 0.007]
+    for (let from = 0; from < run; from += 0.36) {
+      const to = Math.min(run, from + 0.36)
+      const [bx, bz, turn] = onFrame(from, -0.028)
+      k.box(block, 0.11, 0.026, BRASS, bx, 0.697, bz, {...o, ry: turn, line: 0.35})
+      const room = to - from - block
+      const count = Math.round(room / 0.1)
+      const wide = (room - gap * (count + 1)) / count
+      for (let n = 0; n < count; n++) {
+        const [x, z, ry] = onFrame(from + block / 2 + gap + wide / 2 + n * (wide + gap), -0.034)
+        k.box(wide, 0.112, 0.014, n % 2 ? '#c08a52' : '#a87246', x, 0.702, z, {...o, ry, line: 0.3})
+      }
+    }
+    // A pot of mint and a glass of iced tea, at the player's right and clear of each other.
+    const [px, pz] = [0.93, -0.13]
+    k.foot(0.046, px, 0.8, pz, o)
     k.cyl(0.062, 0.046, 0.085, CLAY, px, 0.845, pz, {...o, cast: true, seg: 20})
     k.cyl(0.068, 0.068, 0.02, CLAY, px, 0.887, pz, {...o, seg: 20})
     for (let i = 0; i < 30; i++) {
@@ -754,7 +792,8 @@ const dressTable = (k: Kit, leaf: Leaf) => {
       const out = 0.25 + (i / 30) * 0.9
       blade(k, leaf, [px + Math.cos(a) * 0.03 * out, 0.89 + (i % 3) * 0.016, pz + Math.sin(a) * 0.03 * out], new THREE.Vector3(Math.cos(a) * out, 1, Math.sin(a) * out), 0.085, GREENS[i % 3], o, 0.4)
     }
-    const [tx, tz] = [0.66, 0.09]
+    const [tx, tz] = [0.65, 0.12]
+    k.foot(0.05, tx, 0.8, tz, o)
     k.cyl(0.05, 0.05, 0.006, WOOD_DARK, tx, 0.806, tz, {...o, seg: 20})
     k.cyl(0.034, 0.029, 0.085, k.mat('#e8923c', {emissive: '#c8641c', power: 0.3}), tx, 0.853, tz, {...o, cast: true, seg: 20})
     k.cyl(0.036, 0.034, 0.022, '#e8f4ee', tx, 0.905, tz, {...o, seg: 20})
@@ -764,19 +803,16 @@ const dressTable = (k: Kit, leaf: Leaf) => {
   }, k.table)
 }
 
-/** The dealer's chest, as dealer.ts builds it, for clothes to lie on. */
-const CHEST: Ring[] = [[0.4, 0.2, 0.135], [0.75, 0.188, 0.126], [0.95, 0.196, 0.13], [1.15, 0.236, 0.15, 0.006], [1.28, 0.25, 0.142, 0.002], [1.37, 0.198, 0.112, -0.004], [1.42, 0.12, 0.088, -0.004], [1.46, 0.074, 0.07]]
-
 const dressDealer = (k: Kit, leaf: Leaf) => {
   const {body, head} = k.dealer!
   k.batch(() => {
     // A gardener's apron: bib, straps, and a pocket with today's cuttings in it.
-    const front = frontOf(CHEST, 2.5)
+    const front = chestOf(k.def.dealer)
     const o = {parent: body, cast: false, line: 0.5}
-    const lay = (hems: Hem[], c: Col, lift: number, line = 0.5) => k.add(drape(front, hems, lift, 0.02), c, 0, 0, 0, {...o, line})
+    const lay = (hems: Hem[], c: Col, lift: number, line = 0.5) => k.add(drape(front, hems, lift, 0.004), c, 0, 0, 0, {...o, line, outline: line > 0})
     const dark = '#1f626a'
-    // The shirt closes over the waistcoat that the shared outfit wears.
-    lay([[1.18, -0.082, 0.082], [1.36, -0.082, 0.082]], '#fff6e2', 0.0145, 0.3)
+    // The shirt closes over the waistcoat's opening. No line of its own: the lapels and the collar draw its edges.
+    lay([[1.18, -0.08, 0.08], [1.34, -0.08, 0.08]], '#fff6e2', 0.0205, 0)
     lay([[0.76, -0.172, 0.172], [0.98, -0.165, 0.165], [1.06, -0.142, 0.142], [1.235, -0.112, 0.112]], TEAL, 0.03)
     lay([[1.215, -0.114, 0.114], [1.24, -0.112, 0.112]], dark, 0.034, 0.3)
     const strap: Hem[] = [[1.2, 0.078, 0.108], [1.32, 0.082, 0.112], [1.405, 0.074, 0.1]]
@@ -796,26 +832,21 @@ const dressDealer = (k: Kit, leaf: Leaf) => {
       const a = (i / 8) * PI * 2
       k.box(0.014, 0.006, 0.004, MARIGOLD, bx + Math.cos(a) * 0.036, by + Math.sin(a) * 0.036, bz + 0.002, {...o, rz: a, outline: false})
     }
+    neckerchief(k, body, front)
   }, body)
 
   k.batch(() => {
+    curls(k, head)
     // A broad sun hat with a soft brim and a low round crown, unlike the pointed straw hats elsewhere.
     const hat = new THREE.Group()
     hat.position.y = -0.008
     hat.rotation.x = -0.07
     head.add(hat)
     const o = {parent: hat, line: 0.8}
-    const straw = '#f0cf86'
-    k.add(loft([[0.066, 0.335, 0.315], [0.072, 0.35, 0.33], [0.082, 0.345, 0.325], [0.108, 0.25, 0.245], [0.118, 0.17, 0.176]], {power: 2, seg: 44}), straw, 0, 0, 0, o)
-    k.add(loft([[0.1, 0.18, 0.186], [0.165, 0.174, 0.18], [0.218, 0.142, 0.146], [0.242, 0.08, 0.084], [0.248, 0.02, 0.02]], {power: 2.2, seg: 36}), straw, 0, 0, 0, o)
+    k.add(loft([[0.066, 0.335, 0.315], [0.072, 0.35, 0.33], [0.082, 0.345, 0.325], [0.108, 0.25, 0.245], [0.118, 0.17, 0.176]], {power: 2, seg: 44}), STRAW, 0, 0, 0, o)
+    k.add(loft([[0.1, 0.18, 0.186], [0.165, 0.174, 0.18], [0.218, 0.142, 0.146], [0.242, 0.08, 0.084], [0.248, 0.02, 0.02]], {power: 2.2, seg: 36}), STRAW, 0, 0, 0, o)
     k.add(loft([[0.118, 0.187, 0.193], [0.155, 0.183, 0.189]], {power: 2.2, seg: 36}), TEAL, 0, 0, 0, {...o, line: 0.45, cast: false})
     for (const [y, r] of [[0.0965, 0.3], [0.109, 0.255]]) k.add(new THREE.TorusGeometry(r, 0.0035, 6, 48), '#cf9f52', 0, y, 0, {parent: hat, rx: PI / 2, outline: false, cast: false})
-    // Hair swept to both sides from a parting, under the brim.
-    const face = (x: number) => 0.166 * Math.sqrt(Math.max(0, 1 - (x / 0.166) ** 2))
-    for (const way of [-1, 1]) {
-      const lock = [[0.035, 0.108], [0.035 + way * 0.055, 0.1], [way * 0.138, 0.058]].map(([x, y]): Vec => [x, y, face(x) + 0.002])
-      k.add(tube(lock, [0.016, 0.019, 0.008], 10, 4), '#5a2c22', 0, 0, 0, {parent: head, cast: false, line: 0.4})
-    }
     // A marigold and leaves tucked in the band.
     const sprig = new THREE.Group()
     sprig.position.set(0.125, 0.145, 0.15)
@@ -829,6 +860,93 @@ const dressDealer = (k: Kit, leaf: Leaf) => {
     }
     k.ball(0.017, '#ffd23c', 0, 0, 0.018, p)
   }, head)
+}
+
+/** A marigold-yellow square rolled round the neck and knotted at the front, with two short corners hanging from the knot. */
+const neckerchief = (k: Kit, body: THREE.Object3D, front: Front) => {
+  const [yellow, fold] = ['#ffc22e', '#cf8a1c']
+  const o = {parent: body, cast: false, line: 0.5}
+  k.add(new THREE.TorusGeometry(0.094, 0.03, 12, 32), yellow, 0, 1.44, 0.016, {...o, rx: PI / 2 + 0.2, line: 0.6})
+  const [y, z] = [1.385, front(0, 1.385) + 0.046]
+  for (const [side, long] of [[-1, 0.105], [1, 0.12]]) {
+    const at = (t: number, lift: number): Vec => {
+      const [x, down] = [side * (0.006 + t * 0.052), y - t * long]
+      return [x, down, Math.max(front(x, down) + 0.045, z - t * 0.03) + lift]
+    }
+    k.add(ribbon([0, 0.35, 0.7, 1].map(t => at(t, 0)), [0.01, 0.026, 0.024, 0.003], [side * 0.2, 0.05, 1], {thick: 0.006, round: true}), yellow, 0, 0, 0, o)
+    k.add(ribbon([0.12, 0.4, 0.72].map(t => at(t, 0.0065)), [0.001, 0.0024, 0.001], [side * 0.2, 0.05, 1], {thick: 0.002, round: true}), fold, 0, 0, 0, {...o, outline: false})
+  }
+  k.ball(1, yellow, 0, y, z + 0.006, o).scale.set(0.022, 0.019, 0.015)
+}
+
+/** A cloud of dark curls below the hat, from the temples round the back. */
+const curls = (k: Kit, head: THREE.Object3D) => {
+  const {hair} = k.def.dealer
+  const rows: [y: number, out: number, r: number][] = [[0.03, 0.168, 0.036], [-0.035, 0.186, 0.044], [-0.1, 0.19, 0.047], [-0.158, 0.172, 0.043]]
+  rows.forEach(([y, out, r], row) => {
+    for (let i = 0; i < 7; i++) {
+      // From beside the cheek to the back of the head; every other row is half a curl on.
+      const a = 1.22 + (row % 2) * 0.17 + i * 0.32
+      for (const side of [-1, 1]) {
+        const wobble = Math.sin(i * 2.7 + row * 1.9 + side) * 0.006
+        const [size, x, up, z] = [r + wobble * 0.6, side * Math.sin(a) * out, y + wobble, Math.cos(a) * out * 0.85 - 0.004]
+        k.add(new THREE.SphereGeometry(size, 14, 10), hair, x, up, z, {parent: head, cast: false, line: 0.45})
+        if (i > 1) continue
+        // A strand winding in on itself says curl, where a plain ball would say bead.
+        const strand = [0, 1, 2, 3, 4, 5, 6].map((n): Vec => {
+          const [turn, far] = [side * (n * 0.85 + row * 0.7), size * (0.8 - n * 0.105)]
+          return [x + Math.cos(turn) * far, up + Math.sin(turn) * far, z + Math.sqrt(size * size - far * far)]
+        })
+        k.add(tube(strand, [0.001, 0.0024, 0.003, 0.003, 0.003, 0.0026, 0.002], 6, 3), '#9a5650', 0, 0, 0, {parent: head, outline: false, cast: false})
+      }
+    }
+  })
+}
+
+/**
+ * The sun stands behind the dealer, so it draws a gold edge down her sunny side and leaves the other side in
+ * lilac shade. A lamp would spill over the table and the plants, so this is written into her own materials.
+ */
+const sunOnDealer = (k: Kit) => {
+  const from = 'vec3 outgoingLight = lit + totalEmissiveRadiance;'
+  // The way to the drawn sun, which hangs lower than the light that throws the shadows.
+  const low = [Math.sin(SUN.turn + 0.25), 0.25, -Math.cos(SUN.turn + 0.25)]
+  type Shader = Parameters<typeof celShade>[0]
+  const against = (shader: Shader, edge: number) => {
+    celShade(shader)
+    shader.uniforms.sunEdge = {value: edge}
+    if (!shader.fragmentShader.includes(from)) throw new Error(`the cel shader no longer contains: ${from}`)
+    shader.fragmentShader = `uniform float sunEdge;\n${shader.fragmentShader}`.replace(from, () => `
+	float sunny = dot( normal, normalize( ( viewMatrix * vec4( ${low.map(v => v.toFixed(3)).join(', ')}, 0.0 ) ).xyz ) );
+	float turning = 1.0 - abs( dot( normal, normalize( vViewPosition ) ) );
+	vec2 soft = clamp( fwidth( vec2( sunny, turning ) ), 0.001, 0.08 );
+	float gilt = smoothstep( 0.3 - soft.x, 0.3 + soft.x, sunny ) * smoothstep( 0.36 - soft.y, 0.36 + soft.y, turning );
+	float dusk = dot( normal, normalize( ( viewMatrix * vec4( -0.95, -0.25, 0.15, 0.0 ) ).xyz ) );
+	float duskEdge = clamp( fwidth( dusk ), 0.001, 0.08 );
+	lit *= mix( vec3( 1.0 ), vec3( 0.76, 0.69, 0.86 ), smoothstep( 0.52 - duskEdge, 0.52 + duskEdge, dusk ) );
+	lit = mix( lit, vec3( 1.1, 0.52, 0.1 ), gilt * sunEdge );
+	${from}`)
+  }
+  const {body, arms} = k.dealer!
+  const made = new Map<THREE.Material, THREE.Material>()
+  // Eyes keep their own paint; an edge of light on something so small is only noise.
+  // Only the big round shapes take the gold: on straps, leaves and eyelids it would break into crumbs.
+  const gilded = [k.def.dealer.cloth, k.def.dealer.hair, STRAW].map(c => new THREE.Color(c).getHex())
+  const eyes = ['#fbf7ee', '#1d1512', k.def.dealer.eye].map(c => new THREE.Color(c).getHex())
+  for (const part of [body, arms]) {
+    part.traverse(object => {
+      const {material} = object as THREE.Mesh
+      if (!(material instanceof THREE.MeshToonMaterial) || eyes.includes(material.color.getHex())) return
+      let sunlit = made.get(material)
+      if (!sunlit) {
+        sunlit = material.clone()
+        const edge = gilded.includes(material.color.getHex()) ? 1 : 0
+        sunlit.onBeforeCompile = shader => against(shader, edge)
+        made.set(material, sunlit)
+      }
+      ;(object as THREE.Mesh).material = sunlit
+    })
+  }
 }
 
 // --- Things that move ----------------------------------------------------------------
@@ -872,7 +990,7 @@ const skyTraffic = (k: Kit) => {
     for (let i = 0; i < 4; i++) k.box(0.16, 0.14, 0.42, k.glow('#ffd488', 1.5), -0.3 + i * 0.27, -1.05, 0.01, {parent: ship, outline: false, cast: false})
   }, ship)
   k.tick(time => {
-    const [x, y, z] = around(-0.36 + Math.sin(time * 0.05) * 0.1, 0.085, 27)
+    const [x, y, z] = around(-0.33 + Math.sin(time * 0.05) * 0.08, 0.06, 27)
     ship.position.set(x, y + Math.sin(time * 0.4) * 0.12, z)
     ship.rotation.y = 0.35
   })

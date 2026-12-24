@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
+import {chestOf} from '../dealer.ts'
+import {REST, TOP} from '../layout.ts'
 import {edgeOf} from '../table.ts'
-import {drape, frontOf, loft, oval, sweep, tint, tube} from '../shapes.ts'
+import {drape, frontOf, loft, oval, sweep, tint, tube, type Ring} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
 // The water the distance fades into. The fog, the sky and the painted sea all meet in it.
@@ -9,6 +11,7 @@ const WATER = '#14709a'
 const BRASS = '#f2964a'
 const COPPER = '#b9683a'
 const WOOD = '#7a4630'
+const SAND = '#7fa3a2'
 const CORAL: Col[] = ['#f2667a', '#f59148', '#f2c04e', '#a868cc']
 
 // The dome: its radius and where its middle is. The player sits inside it.
@@ -81,6 +84,12 @@ const lightWeb = () => {
   return web
 }
 
+/** Replaces one piece of a shader, and complains if it is no longer there. */
+const swap = (source: string, from: string, to: string): string => {
+  if (!source.includes(from)) throw new Error(`the shader no longer contains: ${from}`)
+  return source.replace(from, () => to)
+}
+
 /**
  * Lets the sea's moving net of light fall on everything the sun reaches: deck, table, dealer and sand.
  * It is added to the materials themselves, so it bends over shapes and stops where a shadow starts.
@@ -89,36 +98,55 @@ const lightWeb = () => {
 const ripple = (k: Kit) => {
   const time = {value: 0}
   k.tick(now => (time.value = now))
+  // On something as narrow as the rail the wide net shows only as odd patches. Brass has a finer one, so
+  // that whole lines are seen, drawn in a tone of its own, as brass is already near full light.
+  const brass = k.mat(BRASS)
+  // On the diver any net looks like a pattern on the cloth, so his suit and helmet stay clean.
+  const clean = new Set<THREE.Material>([k.mat(k.def.dealer.cloth), k.mat(k.def.dealer.shell!)])
   const seen = new Set<THREE.Material>()
   k.root.traverse(object => {
     const material = (object as THREE.Mesh).material
     if (!(material instanceof THREE.MeshToonMaterial) || material.transparent || seen.has(material)) return
     seen.add(material)
     // The card back is shared with the cards.
-    if (material.map && material.name !== 'sand') return
+    const isSand = material.name === 'sand'
+    if ((material.map && !isSand) || clean.has(material)) return
+    const fine = {value: material === brass ? 1 : 0}
     const before = material.onBeforeCompile
     material.onBeforeCompile = (shader, renderer) => {
       before.call(material, shader, renderer)
       shader.uniforms.seaTime = time
       shader.uniforms.seaWeb = {value: lightWeb()}
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vSea;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvSea = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;')
+      shader.uniforms.seaFine = fine
+      let vertex = swap(shader.vertexShader, '#include <common>', '#include <common>\nvarying vec3 vSea;')
+      vertex = swap(vertex, '#include <project_vertex>', '#include <project_vertex>\nvSea = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;')
+      shader.vertexShader = vertex
       const slope = `vec2( ${(SUN[0] / SUN[1]).toFixed(3)}, ${(SUN[2] / SUN[1]).toFixed(3)} )`
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vSea;\nuniform float seaTime;\nuniform sampler2D seaWeb;')
-        .replace(
-          'lit /= max( 1.0,',
-          `vec2 seaAt = ( vSea.xz - vSea.y * ${slope} ) / 2.6;
+      let source = swap(shader.fragmentShader, '#include <common>', '#include <common>\nvarying vec3 vSea;\nuniform float seaTime;\nuniform float seaFine;\nuniform sampler2D seaWeb;')
+      source = swap(
+        source,
+        'lit /= max( 1.0, max( lit.r, max( lit.g, lit.b ) ) );',
+        `vec2 seaAt = ( vSea.xz - vSea.y * ${slope} ) / mix( 2.6, 1.3, seaFine );
 	vec2 seaBend = 0.035 * sin( seaAt.yx * 7.0 + seaTime * vec2( 0.9, 0.7 ) );
-	float seaNet = smoothstep( 0.63, 0.7, texture2D( seaWeb, seaAt + seaBend + seaTime * vec2( 0.012, 0.008 ) ).r );
-	seaNet = max( seaNet, 0.45 * smoothstep( 0.6, 0.7, texture2D( seaWeb, seaAt.yx * 0.71 - seaBend + seaTime * vec2( -0.01, 0.013 ) ).r ) );
+	float seaNet = smoothstep( 0.63 + 0.17 * seaFine, 0.7 + 0.17 * seaFine, texture2D( seaWeb, seaAt + seaBend + seaTime * vec2( 0.012, 0.008 ) ).r );
+	float seaWide = 0.45 * smoothstep( 0.6, 0.7, texture2D( seaWeb, seaAt.yx * 0.71 - seaBend + seaTime * vec2( -0.01, 0.013 ) ).r );
 	float seaLit = smoothstep( 0.5, 0.9, toonShadow );
-	lit *= 1.0 + seaNet * seaLit * vec3( 0.5, 0.66, 0.68 );
-	lit /= max( 1.0,`,
-        )
+	${isSand ? 'seaLit *= 1.0 - smoothstep( 5.0, 13.0, vFogDepth );' : ''}
+	lit *= 1.0 + max( seaNet, seaWide ) * seaLit * ( 1.0 - seaFine ) * vec3( 0.5, 0.66, 0.68 );
+	lit /= max( 1.0, max( lit.r, max( lit.g, lit.b ) ) );
+	lit = mix( lit, vec3( 1.0, 0.76, 0.42 ), seaNet * seaLit * seaFine * 0.3 );`,
+      )
+      if (isSand) {
+        // The combed lines melt into one tone and then into the water, long before the sand's edge. Left
+        // as they are, they draw a horizon, and it looks like the top of the sea from a pier.
+        source = swap(source, '#include <map_fragment>', `#include <map_fragment>
+	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${new THREE.Color(SAND).toArray().map(v => v.toFixed(4)).join(', ')} ), smoothstep( 5.0, 12.0, vFogDepth ) );`)
+        source = swap(source, '#include <fog_fragment>', `#include <fog_fragment>
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, smoothstep( 7.0, 19.0, vFogDepth ) );`)
+      }
+      shader.fragmentShader = source
     }
-    material.customProgramCacheKey = () => 'undersea-ripple'
+    material.customProgramCacheKey = () => (isSand ? 'undersea-sand' : 'undersea-ripple')
   })
 }
 
@@ -181,7 +209,7 @@ const sand = (k: Kit) => {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 512
   const c = canvas.getContext('2d')!
-  c.fillStyle = '#7fa3a2'
+  c.fillStyle = SAND
   c.fillRect(0, 0, 512, 512)
   c.lineCap = 'round'
   for (let i = 0; i < 8; i++) {
@@ -316,13 +344,16 @@ const brain = (k: Kit, [x, y, z]: Vec, r: number, c: Col) => {
   }
 }
 
-/** Table coral: thin plates one above another. */
-const plates = (k: Kit, [x, y, z]: Vec, h: number, c: Col) => {
+/** Table coral: thin plates one above another, tipped inwards so that the player sees their tops. */
+const plates = (k: Kit, [x, y, z]: Vec, h: number, c: Col, turn: number) => {
+  const g = group(k, x, y, z, -turn)
   for (const [up, r, dx] of [[0.35, 0.55, 0.2], [0.68, 0.72, -0.12], [1, 0.46, 0.14]]) {
-    k.cyl(h * r, h * r * 0.6, h * 0.1, c, x + dx * h, y + up * h, z, {...quiet, seg: 16})
-    k.cyl(h * r * 0.84, h * r * 0.84, 0.012, tint(c, 0.3), x + dx * h, y + (up + 0.05) * h, z, {seg: 16, outline: false, cast: false})
+    const plate = group(k, dx * h, up * h, 0, 0, g)
+    plate.rotation.x = 0.42
+    k.cyl(h * r, h * r * 0.6, h * 0.1, c, 0, 0, 0, {...quiet, parent: plate, seg: 16})
+    k.cyl(h * r * 0.84, h * r * 0.84, 0.012, tint(c, 0.3), 0, h * 0.05, 0, {parent: plate, seg: 16, outline: false, cast: false})
   }
-  k.cyl(h * 0.1, h * 0.18, h, c, x, y + h / 2, z, {...quiet, seg: 9})
+  k.cyl(h * 0.1, h * 0.18, h, c, 0, h / 2, 0, {...quiet, parent: g, seg: 9})
 }
 
 /** An anemone: a stout foot under a crown of arms with bright tips. */
@@ -365,7 +396,7 @@ const reef = (k: Kit, turn: number, r: number, s: number, pick: number) => {
     },
     () => {
       seaFan(k, at(0.1, 0.7), 1.5 * s, c(0), -turn)
-      plates(k, at(-0.9, 0.35), 0.72 * s, c(1))
+      plates(k, at(-0.9, 0.35), 0.72 * s, c(1), turn)
       anemone(k, at(0.9, 0.42, -0.1), 0.55 * s, c(3), '#ffe6b0')
     },
     () => {
@@ -433,13 +464,26 @@ const whale = (k: Kit) => {
   // Lofted from tail to nose, then laid along x with its nose to the left.
   const lie = (shape: THREE.BufferGeometry) => shape.rotateY(PI / 2).rotateZ(PI / 2)
   k.batch(() => {
-    k.add(lie(loft([[-2.3, 0.2, 0.2, 0], [-1.2, 0.52, 0.5], [0.4, 0.86, 0.84], [1.9, 0.84, 0.76], [2.9, 0.6, 0.5], [3.35, 0.2, 0.18]], {power: 2.1, seg: 28})), skin, 0, 0, 0, o)
-    // The pale, grooved throat.
-    blob(k, '#b5d8dc', [-1.75, -0.3, 0], [1.5, 0.56, 0.74], {...o, line: 0.6})
+    const body: Ring[] = [[-2.3, 0.2, 0.2, 0], [-1.2, 0.52, 0.5], [0.4, 0.86, 0.84], [1.9, 0.84, 0.76], [2.9, 0.6, 0.5], [3.35, 0.2, 0.18]]
+    k.add(lie(loft(body, {power: 2.1, seg: 28})), skin, 0, 0, 0, o)
+    // The pale throat, a sheet fitted to the belly, and the grooves along it.
+    const belly = frontOf(body, 2.1)
+    const throat = Array.from({length: 19}, (_, i): [number, number] => {
+      const y = -0.3 + i * 0.196
+      // As wide as leaves its edge at an even height up the side, and narrowing to nothing towards the tail.
+      const high = belly(0, y) * (0.4 + 0.6 * Math.max(0, 1 - i / 5) ** 2)
+      let [w, step] = [0, 0.5]
+      for (; step > 0.001; step /= 2) if (belly(w + step, y) > high) w += step
+      return [y, w]
+    })
+    const under = (rows: [number, number, number][], lift: number, thick: number) => lie(drape(belly, rows, lift, thick).rotateY(PI))
+    k.add(under(throat.map(([y, w]) => [y, -w, w]), 0.05, 0.05), '#b5d8dc', 0, 0, 0, {...o, line: 0.6})
+    for (let i = -4; i <= 4; i++) {
+      k.add(under(throat.filter((_, n) => n > 2 && n < 17 && n % 3 === 0).map(([y, w]) => [y, (i / 5) * w - 0.011, (i / 5) * w + 0.011]), 0.062, 0.02), '#5f92ac', 0, 0, 0, {...o, outline: false})
+    }
     for (const side of [-1, 1]) {
       blob(k, skin, [-0.7, -0.75, side * 0.95], [0.95, 0.09, 0.3], {...o, rz: 0.55, rx: side * 0.35, ry: side * 0.3})
       blob(k, '#0c2233', [-2.25, 0.06, side * 0.73], [0.075, 0.075, 0.05], {...o, line: 0.4})
-      for (let i = 0; i < 4; i++) k.limb([-2.6 + i * 0.12, -0.42 - i * 0.08, side * (0.5 - i * 0.06)], [-0.95 + i * 0.1, -0.52 - i * 0.09, side * (0.62 - i * 0.08)], 0.014, '#5f92ac', {...o, outline: false})
     }
     blob(k, skin, [1.15, 0.62, 0], [0.34, 0.2, 0.06], {...o, rz: -0.5})
   }, g)
@@ -746,12 +790,18 @@ const gear = (k: Kit) => {
     k.rbox(0.12, 0.03, 0.03, BRASS, x, 0.95, 0.03, small)
     k.cyl(0.135, 0.135, 0.05, '#f6ecd2', x, 0.6, 0.03, {...small, seg: 20, line: 0.4})
   })
-  k.rbox(1.68, 0.045, 0.03, WOOD, 0, 0.42, 0.21, small)
-  // The hose, coiled on a peg, and lead boots below it.
+  // A bar holds the bottles in. It stops at a post, so that the boots beside them stand in the open.
+  k.rbox(1.12, 0.045, 0.03, WOOD, -0.25, 0.42, 0.21, small)
+  k.rbox(0.05, 0.9, 0.05, COPPER, 0.33, 0.63, 0.21, small)
+  // The hose, coiled on a peg, and lead-soled boots below it.
   for (let i = 0; i < 4; i++) k.add(new THREE.TorusGeometry(0.17 + (i % 2) * 0.022, 0.024, 8, 28), '#e2604a', 0.6, 0.72, -0.02 + i * 0.045, {...small, line: 0.5})
   for (const x of [0.5, 0.7]) {
-    k.rbox(0.12, 0.05, 0.27, '#53626e', x, 0.215, 0.08, small)
-    k.cyl(0.05, 0.065, 0.17, WOOD, x, 0.31, 0.01, {...small, seg: 12})
+    k.rbox(0.13, 0.04, 0.29, '#8fa3ae', x, 0.212, 0.1, small)
+    blob(k, '#8a4a30', [x, 0.245, 0.13], [0.06, 0.06, 0.115], small)
+    blob(k, BRASS, [x, 0.243, 0.2], [0.055, 0.045, 0.055], {...small, line: 0.4})
+    k.cyl(0.062, 0.058, 0.2, '#8a4a30', x, 0.345, 0.045, {...small, seg: 14})
+    k.add(new THREE.TorusGeometry(0.062, 0.014, 6, 16), '#f6ecd2', x, 0.445, 0.045, {...small, rx: PI / 2, line: 0.4})
+    k.cyl(0.049, 0.049, 0.006, '#2a1a18', x, 0.448, 0.045, {...o, seg: 14, outline: false, cast: false})
   }
   gauge(k, g, [-0.5, 1.82, -0.12], 0.13, 0.3)
   gauge(k, g, [0.0, 1.82, -0.12], 0.13, -0.7)
@@ -822,8 +872,8 @@ const airlock = (k: Kit) => {
   // Two steps up to it, and a lamp over the top.
   k.box(1.5, 0.13, 0.62, WOOD, 0, 0.08, 0.5, {...o, line: 0.7})
   k.box(1.3, 0.12, 0.34, WOOD, 0, 0.2, 0.38, {...o, line: 0.7})
-  k.rbox(0.36, 0.12, 0.16, BRASS, 0, y + 1.3, 0.14, small)
-  k.ball(0.07, k.glow('#7ff5d0', 1.7), 0, y + 1.3, 0.23, {...o, outline: false, cast: false})
+  k.rbox(0.36, 0.14, 0.16, BRASS, 0, y + 1.225, 0.12, small)
+  k.ball(0.07, k.glow('#7ff5d0', 1.7), 0, y + 1.235, 0.21, {...o, outline: false, cast: false})
 }
 
 /** A tall glass of sea water on a turned stand, with a live jellyfish for a lamp. */
@@ -847,21 +897,33 @@ const jellyLamp = (k: Kit, x: number, z: number, c: Col) => {
     for (const [start, wide] of [[-0.62, 0.2], [-0.32, 0.07]]) k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.84, 6, 1, true, start, wide), shine, x, 1.25, z, {outline: false, cast: false})
   })
   jelly(k, k.root, [x, 1.36, z], 0.86, c, 0.32, 0.07)
-  k.point(c, 1.1, x, 1.3, z + 0.65, 4.5)
+  // Its light, a clear pool on the deck and the kerb round the stand, and a faint wash beyond.
+  // The lamp stands on the far side of the glass, to reach the kerb and keep its edge off the dealer.
+  k.point(tint(c, 0.3), 4, x * 1.16, 0.7, z - 0.35, 2.2, {step: true})
+  k.point(c, 1.6, x, 1.1, z + 0.65, 4.5)
 }
 
 // --- On the dealer and the table ----------------------------------------------------------
 
 const dressDealer = (k: Kit) => {
   const {body, head} = k.dealer!
-  const chest = frontOf([[0.75, 0.188, 0.126], [0.95, 0.196, 0.13], [1.15, 0.236, 0.15, 0.006], [1.28, 0.25, 0.142, 0.002], [1.37, 0.198, 0.112, -0.004]], 2.5)
+  const chest = chestOf(k.def.dealer)
   const [plate, lead] = [k.def.dealer.shell!, '#6b7f8c']
   k.batch(() => {
     const o = {parent: body, cast: false, line: 0.5}
     // The bolted breastplate, which takes the place of a collar and lapels.
     k.add(drape(chest, [[1.13, -0.085, 0.085], [1.165, -0.15, 0.15], [1.25, -0.178, 0.178], [1.36, -0.165, 0.165]], 0.036, 0.03), plate, 0, 0, 0, {...o, line: 0.7})
     for (const [x, y] of [[-0.15, 1.25], [-0.13, 1.18], [0.15, 1.25], [0.13, 1.18], [-0.06, 1.15], [0.06, 1.15]]) knob(k, 0.012, tint(plate, -0.45), x, y, chest(x, y) + 0.038, {...o, line: 0.3})
-    gauge(k, body, [0, 1.235, chest(0, 1.235) + 0.05], 0.056, 0.6)
+    // The gauge leans back with the plate and stands clear of it, on a dark ring that closes its outline.
+    const lean = Math.atan2(chest(0, 1.29) - chest(0, 1.18), 0.11)
+    k.cyl(0.07, 0.07, 0.02, tint(plate, -0.55), 0, 1.235, chest(0, 1.235) + 0.044, {...o, rx: PI / 2 + lean, seg: 28, line: 0.4})
+    gauge(k, body, [0, 1.235, chest(0, 1.235) + 0.066], 0.054, 0.6, lean)
+    // A dark clasp on each shoulder, over the place where the breastplate meets the helmet's collar.
+    for (const side of [-1, 1]) {
+      const clasp = group(k, side * 0.186, 1.334, 0.117, side * 0.5, body)
+      k.rbox(0.096, 0.086, 0.052, tint(plate, -0.4), 0, 0, 0, {...o, parent: clasp, line: 0.7})
+      knob(k, 0.014, plate, 0, 0, 0.027, {...o, parent: clasp, line: 0.4})
+    }
     // Lead weights on the belt.
     for (const x of [-0.135, -0.068, 0.088, 0.152]) k.rbox(0.054, 0.082, 0.034, lead, x, 0.928, chest(x, 0.95) + 0.034, {...o, ry: x * 1.6})
     // Air hoses, out from behind the helmet and round to the back of the belt.
@@ -920,6 +982,17 @@ const dressTable = (k: Kit) => {
       }
       run += length
     })
+    // The ends of the card rest: an engraved panel with four flat rivets, thin enough to lie under a card.
+    const slope = group(k, 0, TOP + REST.low + REST.near * Math.tan(REST.tilt), REST.z, 0, table)
+    slope.rotation.x = REST.tilt
+    const cut = {...o, parent: slope, outline: false}
+    const dark = tint(BRASS, -0.5)
+    for (const side of [-1, 1]) {
+      const [near, far, mid] = [0.248, 0.336, 0.292]
+      for (const x of [near, far]) k.box(0.0045, 0.002, 0.268, dark, side * x, 0, 0, cut)
+      for (const z of [-0.134, 0.134]) k.box(far - near, 0.002, 0.0045, dark, side * mid, 0, z, cut)
+      for (const x of [near + 0.017, far - 0.017]) for (const z of [-0.114, 0.114]) k.cyl(0.007, 0.007, 0.0024, dark, side * x, 0, z, {...cut, seg: 14})
+    }
     // An open scallop with a pearl, by the player's right hand.
     const shell = group(k, 0.68, 0.803, 0.02, -0.35, table)
     const s = {parent: shell, line: 0.45}
@@ -1055,6 +1128,12 @@ export const underseaDome: SceneDef = {
       reef(k, -1.45, 7.6, 1.1, 4)
       reef(k, 1.62, 7.7, 1.15, 3)
       reef(k, -0.16, 10.5, 0.75, 8)
+      // The far left, where the open sand would run to a bare horizon.
+      reef(k, -1.72, 9, 1.2, 2)
+      for (const [i, turn, far, size] of [[0, -1.6, 13, 2.5], [1, -1.74, 14.5, 3.3], [2, -1.9, 13, 2.7], [3, -1.52, 11, 1.4]]) {
+        const [x, , z] = onDome(turn, 0, far)
+        boulder(k, x, 0, z, size, i)
+      }
       for (let i = 0; i < 14; i++) {
         const [x, , z] = onDome(-1.7 + i * 0.26, 0, 10.5 + (i % 3) * 1.6)
         boulder(k, x, 0, z, 0.5 + (i % 4) * 0.28, i)

@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
-import {drape, frontOf, loft, tube, type Ring} from '../shapes.ts'
+import {chestOf} from '../dealer.ts'
+import {drape, loft, ribbon, tube} from '../shapes.ts'
 import {PI, base} from './props.ts'
 
 // Copper and verdigris: warm metal and wood under one bulb, against walls of old teal paint.
@@ -149,6 +150,36 @@ const sewingMachine = (...[k, parent, x, y, z, ry, s]: Place) => {
   k.cyl(0.075, 0.075, 0.022, C.brass, 0.2, 0.25, 0, {...o, rz: PI / 2, seg: 20})
   k.cyl(0.024, 0.024, 0.06, C.red, 0.04, 0.345, 0, {...fine, seg: 12})
   k.box(0.2, 0.012, 0.004, C.brass, -0.02, 0.27, 0.047, {...fine, outline: false})
+}
+
+const typewriter = (...[k, parent, x, y, z, ry, s]: Place) => {
+  const {o, fine, flat} = spot(parent, x, y, z, ry, s)
+  block(k, 0.36, 0.06, 0.34, C.deep, 0, 0.035, 0, o)
+  block(k, 0.34, 0.13, 0.15, C.deep, 0, 0.12, -0.08, o)
+  k.box(0.2, 0.012, 0.006, C.brass, 0, 0.13, -0.004, flat)
+  // Three rows of keys, each a step higher than the one in front.
+  for (let row = 0; row < 3; row++) {
+    k.box(0.3, 0.02, 0.036, C.iron, 0, 0.07 + row * 0.017, 0.135 - row * 0.045, flat)
+    for (let i = 0; i < 7; i++) k.cyl(0.015, 0.015, 0.014, row || i !== 6 ? C.cream : C.red, (i - 3) * 0.041 + (row - 1) * 0.008, 0.088 + row * 0.017, 0.135 - row * 0.045, {...fine, line: 0.3, seg: 12})
+  }
+  // The roller, with a letter half written.
+  k.cyl(0.03, 0.03, 0.4, C.iron, 0, 0.21, -0.09, {...o, rz: PI / 2, seg: 16})
+  for (const i of [-1, 1]) k.cyl(0.036, 0.036, 0.025, C.brass, i * 0.21, 0.21, -0.09, {...fine, rz: PI / 2, seg: 14})
+  k.box(0.21, 0.2, 0.005, C.cream, 0, 0.31, -0.115, {...fine, rx: -0.2, cast: true})
+  for (let i = 0; i < 3; i++) k.box(i < 2 ? 0.15 : 0.08, 0.008, 0.003, C.iron, i < 2 ? 0 : -0.035, 0.37 - i * 0.032, -0.122 + i * 0.0064, {...flat, rx: -0.2})
+}
+
+/** A folding camera, its bellows drawn out. */
+const camera = (...[k, parent, x, y, z, ry, s]: Place) => {
+  const {o, fine, flat} = spot(parent, x, y, z, ry, s)
+  block(k, 0.28, 0.24, 0.09, C.leather, 0, 0.13, -0.07, o)
+  k.box(0.26, 0.02, 0.24, C.wood, 0, 0.02, 0.07, o)
+  for (let i = 0; i < 4; i++) k.box(0.19 - i * 0.018, 0.17 - i * 0.018, 0.02, i % 2 ? C.iron : C.red, 0, 0.13, -0.012 + i * 0.024, {...fine, cast: i === 0})
+  block(k, 0.17, 0.18, 0.022, C.wood, 0, 0.125, 0.09, o)
+  k.cyl(0.052, 0.056, 0.05, C.brass, 0, 0.135, 0.122, {...fine, rx: PI / 2, seg: 22})
+  k.cyl(0.036, 0.036, 0.004, C.deep, 0, 0.135, 0.149, {...flat, rx: PI / 2, seg: 20})
+  k.box(0.012, 0.012, 0.003, C.cream, -0.012, 0.149, 0.152, flat)
+  block(k, 0.07, 0.045, 0.06, C.brass, 0, 0.268, -0.07, fine)
 }
 
 const jar = (fill: Col, ...[k, parent, x, y, z, ry, s]: Place) => {
@@ -393,15 +424,19 @@ const toolBoard = (small: boolean, ...[k, parent, x, y, z, ry, s]: Place) => {
 
 const DEPTH = 0.075
 
+// One tooth: where its corners are, as a share of the step from tooth to tooth and of the depth. Meshing teeth
+// stay 2 cm apart all the way round, so the ink of both shows with a little daylight between.
+const TOOTH = [[-0.25, -0.5], [-0.13, 0.3], [0.13, 0.3], [0.25, -0.5]]
+
 /** The flat outline of a gear, with a tooth centred on +x. */
 const cog = (r: number, teeth: number, hole: number, thick: number) => {
   const shape = new THREE.Shape()
   const step = (PI * 2) / teeth
   for (let i = 0; i < teeth; i++) {
-    for (const [at, out] of [[-0.29, -0.5], [-0.16, 0.5], [0.16, 0.5], [0.29, -0.5]]) {
+    for (const [at, out] of TOOTH) {
       const a = (i + at) * step
       const radius = r + out * DEPTH
-      if (i || at > -0.29) shape.lineTo(Math.cos(a) * radius, Math.sin(a) * radius)
+      if (i || at > TOOTH[0][0]) shape.lineTo(Math.cos(a) * radius, Math.sin(a) * radius)
       else shape.moveTo(Math.cos(a) * radius, Math.sin(a) * radius)
     }
   }
@@ -409,6 +444,20 @@ const cog = (r: number, teeth: number, hole: number, thick: number) => {
   middle.absarc(0, 0, hole, 0, PI * 2, true)
   shape.holes.push(middle)
   return new THREE.ExtrudeGeometry(shape, {depth: thick, bevelEnabled: false, curveSegments: 40})
+}
+
+/**
+ * A cover of another metal for the tooth on +x, a hair bigger than the tooth all round. The gear's own outline
+ * goes round both, so the join is a change of colour and not a second line.
+ */
+const newTooth = (r: number, teeth: number, thick: number) => {
+  const more = 0.0015
+  const corners = TOOTH.map(([at, out]) => {
+    const radius = r + out * DEPTH + (out > 0 ? more : 0)
+    const a = (at * PI * 2) / teeth + (Math.sign(at) * more) / radius
+    return new THREE.Vector2(Math.cos(a) * radius, Math.sin(a) * radius)
+  })
+  return new THREE.ExtrudeGeometry(new THREE.Shape(corners), {depth: thick + more * 2, bevelEnabled: false}).translate(0, 0, -more)
 }
 
 type Gear = {g: THREE.Group; x: number; y: number; teeth: number; drives?: {gear: Gear; way: number}[]}
@@ -419,7 +468,7 @@ const gear = (k: Kit, x: number, y: number, z: number, r: number, teeth: number,
   k.root.add(g)
   const rim = r > 0.6 ? 0.12 : 0.085
   k.batch(() => {
-    k.add(cog(r, teeth, r - rim, 0.07), c, 0, 0, 0, {parent: g})
+    k.add(cog(r, teeth, r - rim, 0.07), c, 0, 0, 0, {parent: g, line: 0.7})
     for (let i = 0; i < arms; i++) {
       const a = (i / arms) * PI * 2
       const long = r - rim * 0.8
@@ -428,8 +477,8 @@ const gear = (k: Kit, x: number, y: number, z: number, r: number, teeth: number,
     }
     k.cyl(0.075, 0.075, 0.1, armColor, 0, 0, 0.04, {parent: g, rx: PI / 2, seg: 20, line: 0.7})
     k.cyl(0.035, 0.035, 0.13, C.brass, 0, 0, 0.05, {parent: g, rx: PI / 2, seg: 6, line: 0.5})
-    // One tooth was cut again from newer metal.
-    k.box(DEPTH, 0.05, 0.075, C.steel, r, 0, 0.036, {parent: g, line: 0.4, cast: false})
+    // One tooth was cut again from another metal.
+    k.add(newTooth(r, teeth, 0.07), c === C.steel ? C.copper : C.steel, 0, 0, 0, {parent: g, outline: false, cast: false})
   }, g)
   return {g, x, y, teeth}
 }
@@ -446,7 +495,7 @@ const clockwork = (k: Kit) => {
   const z = BACK + 0.1
   const main = gear(k, 0, 1.84, z, 0.8, 32, C.brass, 6, C.deep)
   const mesh = (from: Gear, way: number, r: number, teeth: number, c: Col, arms: number): Gear => {
-    const reach = (from.teeth + teeth) * 0.025 + 0.004
+    const reach = (from.teeth + teeth) * 0.025 + 0.008
     const next = gear(k, from.x + Math.cos(way) * reach, from.y + Math.sin(way) * reach, z, r, teeth, c, arms, C.iron)
     ;(from.drives ??= []).push({gear: next, way})
     return next
@@ -640,8 +689,8 @@ const leftWall = (k: Kit) => {
   kettle(C.teal, k, wall, 1.8, 0.925, 0.26, 0.2, 1.15)
   radio(C.brass, k, wall, 1.18, 0.925, 0.25, 0.12, 1.1)
   alarmClock(C.copper, k, wall, 0.78, 0.925, 0.27, 0.3, 1.1)
-  toaster(k, wall, 0.38, 0.925, 0.26, 0.2, 1.1)
-  sewingMachine(k, wall, -0.05, 0.925, 0.26, 0.2, 1.1)
+  camera(k, wall, 0.38, 0.925, 0.26, 0.3, 1.05)
+  typewriter(k, wall, -0.05, 0.925, 0.27, 0.2, 1)
   toyRobot(C.red, k, wall, -0.4, 0.925, 0.26, 0.5, 1.1)
 }
 
@@ -725,8 +774,8 @@ const middleOfRoom = (k: Kit) => {
   bead(k, 0.028, C.brass, 0, 0, 0.33, fine)
   for (const x of [-0.09, 0.09]) k.add(new THREE.TorusGeometry(0.035, 0.012, 8, 16), C.iron, x, -0.14, 0.14, {...fine, ry: PI / 2})
   for (const x of [-0.1, 0.1]) k.box(0.004, 0.34, 0.004, C.cream, x, 0.28, 0.06, {...fine, outline: false})
-  // Under the table, a clockwork cat.
-  clockworkCat(k, k.root, -0.34, 0.016, 0.2, 0.3, 0.85)
+  // Under the table, a clockwork cat, where no other view cuts it in half.
+  clockworkCat(k, k.root, -0.67, 0.016, 0.2, 0.3, 0.76)
 }
 
 // --- The table and the dealer ----------------------------------------------------------
@@ -735,18 +784,18 @@ const dressTable = (k: Kit) => {
   const table = k.table!
   k.batch(() => {
     const on = (x: number, z: number, ry = 0) => spot(table, x, 0.803, z, ry)
-    // A vice bolted to the far corner.
+    // A vice bolted to the far corner, side on, so that its jaws and screw show.
     {
-      const {o, fine} = on(1.1, -0.93, -0.5)
+      const {o, fine} = on(-0.99, -0.95, PI / 2 - 0.35)
       block(k, 0.15, 0.03, 0.13, C.teal, 0, 0.016, 0, o)
       k.cyl(0.04, 0.05, 0.05, C.teal, 0, 0.055, 0, o)
       block(k, 0.13, 0.08, 0.06, C.teal, 0, 0.115, -0.035, o)
       block(k, 0.13, 0.08, 0.04, C.teal, 0, 0.115, 0.055, o)
       for (const z of [-0.002, 0.032]) k.box(0.12, 0.028, 0.008, C.steel, 0, 0.145, z, fine)
       k.limb([0, 0.095, 0.05], [0, 0.095, 0.15], 0.012, C.steel, fine)
-      k.limb([-0.06, 0.095, 0.15], [0.06, 0.095, 0.15], 0.007, C.brass, fine)
+      k.limb([0, 0.045, 0.15], [0, 0.145, 0.15], 0.007, C.brass, fine)
     }
-    // An oil can and a jar of screws beside it.
+    // An oil can at the other end.
     {
       const {o, fine} = on(1.12, -0.6, 0.4)
       k.add(loft([[0, 0.05, 0.05], [0.05, 0.05, 0.05], [0.09, 0.018, 0.018]], {power: 2, seg: 20}), C.copper, 0, 0, 0, o)
@@ -756,7 +805,7 @@ const dressTable = (k: Kit) => {
     jar(C.steel, k, table, -1.13, 0.802, -0.62, 0, 0.95)
     jar(C.copper, k, table, -1.1, 0.802, -0.78, 1, 0.95)
     // A coil of copper wire.
-    for (let i = 0; i < 3; i++) k.add(new THREE.TorusGeometry(0.065 - (i % 2) * 0.004, 0.011, 8, 26), C.copper, -1.1, 0.814 + i * 0.018, -0.97, {parent: table, rx: PI / 2, line: 0.4, cast: i === 1})
+    for (let i = 0; i < 3; i++) k.add(new THREE.TorusGeometry(0.065 - (i % 2) * 0.004, 0.011, 8, 26), C.copper, 1.1, 0.814 + i * 0.018, -0.26, {parent: table, rx: PI / 2, line: 0.4, cast: i === 1})
     // The watch being mended, with its back off, and the driver for it.
     {
       const {g, o, fine, flat} = on(0.7, 0.05, -0.3)
@@ -785,6 +834,8 @@ const dressTable = (k: Kit) => {
       spanner(k, {parent: tool, line: 0.4})
       for (const [x, z] of [[0.09, 0.04], [0.12, -0.02]]) k.cyl(0.016, 0.016, 0.012, C.brass, x, 0.007, z, {...fine, seg: 6})
     }
+    // The ink line where the round things stand on the bench.
+    for (const [x, z, r] of [[1.08, 0.18, 0.04], [1.12, -0.6, 0.05], [-1.13, -0.62, 0.0475], [-1.1, -0.78, 0.0475]]) k.foot(r, x, 0.8, z, {parent: table, line: 0.5})
     // Plates that hold the rail together where it has split.
     for (const [x, ry] of [[-0.62, 0], [0.98, 0]] as const) {
       const {o, flat} = spot(table, x, 0, 0.55, ry)
@@ -796,13 +847,10 @@ const dressTable = (k: Kit) => {
   k.particles(9, '#fff2dc', 0.09, [1.08, 1.02, 0.18], [0.05, 0.22, 0.05], [0, 0.05, 0], {sway: 0.02, opacity: 0.22, sprite: 'puff'})
 }
 
-// The front of the dealer's chest, as far up as the apron goes.
-const CHEST: Ring[] = [[0.75, 0.188, 0.126], [0.95, 0.196, 0.13], [1.15, 0.236, 0.15, 0.006], [1.28, 0.25, 0.142, 0.002], [1.37, 0.198, 0.112, -0.004]]
-
 const dressDealer = (k: Kit) => {
   const {body, head, arms} = k.dealer!
   k.batch(() => {
-    const front = frontOf(CHEST, 3.4)
+    const front = chestOf(k.def.dealer)
     const o: Opt = {parent: body, line: 0.5, cast: false}
     // A leather apron over everything, with a pocket of tools.
     k.add(drape(front, [[0.76, -0.17, 0.17], [1.02, -0.165, 0.165], [1.1, -0.13, 0.13], [1.23, -0.105, 0.105]], 0.034, 0.012), C.leather, 0, 0, 0, o)
@@ -810,9 +858,18 @@ const dressDealer = (k: Kit) => {
     k.add(drape(front, [[0.88, -0.1, 0.1], [1.03, -0.105, 0.105]], 0.042, 0.012), '#96602f', 0, 0, 0, {...o, line: 0.4})
     k.box(0.004, 0.14, 0.004, C.dark, 0.01, 0.955, front(0, 0.955) + 0.045, {...o, outline: false})
     for (const s of [-1, 1]) {
-      k.add(tube([[s * 0.092, 1.22, front(0.092, 1.22) + 0.034], [s * 0.115, 1.31, front(0.115, 1.31) + 0.03], [s * 0.12, 1.385, 0.075]], [0.011, 0.011, 0.011], 8), C.leather, 0, 0, 0, o)
-      bead(k, 0.014, C.brass, s * 0.09, 1.215, front(0.09, 1.215) + 0.042, {...o, line: 0.35})
+      // Flat straps that lie clear of the collar and go over the shoulders to the back.
+      const over = (at: THREE.Vector3) => {
+        const up = Math.min(1, Math.max(0, (at.y - 1.31) / 0.1))
+        return new THREE.Vector3(s * 0.25 * up, up, 1 - up)
+      }
+      k.add(ribbon([[s * 0.092, 1.215, front(0.092, 1.215) + 0.044], [s * 0.114, 1.31, front(0.114, 1.31) + 0.043], [s * 0.134, 1.375, front(0.134, 1.375) + 0.036], [s * 0.144, 1.425, 0.01], [s * 0.144, 1.39, -0.07]], [0.012, 0.012, 0.012, 0.012, 0.012], over, {thick: 0.006}), C.leather, 0, 0, 0, o)
+      bead(k, 0.014, C.brass, s * 0.09, 1.215, front(0.09, 1.215) + 0.05, {...o, line: 0.35})
     }
+    // The lit dial on the breast gets a rim that lies over the edge of the lapel, so the two do not cut each other.
+    const dial = {x: -0.176, y: 1.2, z: front(0.176, 1.2) + 0.026}
+    k.cyl(0.026, 0.026, 0.008, C.brass, dial.x, dial.y, dial.z, {...o, rx: PI / 2, line: 0.4, seg: 22})
+    k.cyl(0.018, 0.018, 0.01, k.glow(MINT, 1.6), dial.x, dial.y, dial.z + 0.001, {...o, rx: PI / 2, outline: false, seg: 18})
     const z = front(0, 1.03) + 0.032
     k.limb([-0.07, 1, z], [-0.075, 1.085, z], 0.011, C.red, {...o, line: 0.4})
     k.limb([-0.035, 1, z], [-0.032, 1.1, z], 0.007, C.brass, {...o, line: 0.4})
@@ -872,16 +929,17 @@ const hangLamp = (k: Kit) => {
     k.add(loft([[-0.055, 0.02, 0.02], [-0.03, 0.046, 0.046], [0.01, 0.05, 0.05], [0.07, 0.022, 0.022]], {power: 2, seg: 20}), k.glow('#ffe2a8', 2.4), 0, at(y), 0, {...o, outline: false})
   }, lamp)
 
-  // A drawn picture has flat pools of light. So the lamp hardly fades with distance, and its shade cuts it off cleanly.
+  // A drawn picture has flat pools of light. So the lamp fades gently, just enough
+  // to leave the corners a tone below the bench, and its shade cuts it off cleanly.
   const key = k.keyLight as THREE.SpotLight
-  key.decay = 0.3
+  key.decay = 0.8
   key.angle = 1.36
   key.penumbra = 0.03
   key.target.position.set(x - 0.25, y - 1, z - 0.12)
   // The cone is wide, so its shadows need more detail to stay sharp on the walls.
   key.shadow.mapSize.set(4096, 4096)
   // What the pale shade and the table throw back, up to the ceiling and round the walls.
-  const spill = k.point('#ffcf94', 0.75, x, y - 0.05, z, 9)
+  const spill = k.point('#ffcf94', 0.5, x, y - 0.05, z, 9)
   spill.decay = 0
   // A draught swings it a little, and every shadow in the room with it.
   const swing = new THREE.Vector3()
@@ -1003,7 +1061,7 @@ export const salvageWorkshop: SceneDef = {
   sky: ['#120e0a', '#1a140e', '#221810'],
   fog: ['#1c2a28', 0.02],
   hemi: ['#a3b4ac', '#8a6242', 0.7],
-  key: {color: '#ffdfae', power: 2.2, pos: LAMP, spot: true},
+  key: {color: '#ffdfae', power: 2.78, pos: LAMP, spot: true},
   bloom: [0.35, 0.5, 1],
   floor: 0.24,
   exposure: 1.12,

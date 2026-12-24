@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
+import {celShade} from '../shading.ts'
 import {drape, frontOf, tube} from '../shapes.ts'
 import {PI, base, orb} from './props.ts'
 
@@ -83,11 +84,49 @@ const orangeTree = (k: Kit, x: number, y: number, z: number, h: number) => {
   }
 }
 
-/** A stem that hangs over an edge, towards the room. */
-const trailer = (k: Kit, x: number, y: number, z: number, drop: number, way: number) => {
-  k.add(tube([[x, y, z], [x + way * 0.1, y + 0.03, z], [x + way * 0.14, y - drop * 0.5, z + 0.03], [x + way * 0.12, y - drop, z]], [0.01, 0.01, 0.009, 0.006], 6), GREENS[2], 0, 0, 0, {line: 0.3})
-  const count = Math.round(drop / 0.07)
-  for (let i = 0; i < count; i++) leaf(k, [x + way * 0.14, y - 0.02 - i * 0.07, z + 0.02], 0.13, 0.1, 2.1, way * (PI / 2) + (i % 2 ? 0.9 : -0.9), GREENS[i % 2], {line: 0.4})
+/**
+ * A row of stems reaching over an edge, towards the room. With no weight to pull them down they set off
+ * every which way and curl up at the tips, and the air from the vents stirs them.
+ */
+const vines = (k: Kit, x: number, y: number, way: number, places: number[], reach: number) => {
+  const g = new THREE.Group()
+  g.position.set(x, y, 0)
+  k.root.add(g)
+  const o = {parent: g}
+  k.batch(() => {
+    places.forEach((z, n) => {
+      const length = reach * (0.75 + k.rand() * 0.5)
+      // Neighbours alternate between dipping and rising, so the row never lines up.
+      const dip = (n % 3 === 0 ? 0.05 : n % 3 === 1 ? -1.25 : -0.8) + k.rand() * 0.3
+      const curl = 1.2 + k.rand() * 1.1
+      const yaw = (k.rand() - 0.5) * 1.5
+      const steps = 7
+      const at = new THREE.Vector3(0, 0, z)
+      const points: Vec[] = [[0, -0.03, z]]
+      for (let i = 0; i < steps; i++) {
+        const t = i / (steps - 1)
+        // Out over the edge first, then off on its own way, then the curl.
+        const rise = THREE.MathUtils.lerp(0.35, dip, THREE.MathUtils.smoothstep(t, 0, 0.35)) + curl * t ** 2
+        const turn = yaw * THREE.MathUtils.smoothstep(t, 0, 0.6)
+        const along = new THREE.Vector3(Math.cos(rise) * Math.cos(turn) * way, Math.sin(rise), Math.cos(rise) * Math.sin(turn))
+        at.addScaledVector(along, length / steps)
+        points.push(at.toArray())
+        if (!i) continue
+        // Leaves to either side of the stem, turned with their flat side to the room, or the seat would see only edges.
+        const room = new THREE.Vector3(way * 0.45, 0.35, 0.82)
+        const across = room.clone().cross(along).normalize()
+        const out = along.clone().multiplyScalar(0.65).addScaledVector(across, i % 2 ? 0.76 : -0.76).normalize()
+        const flat = room.addScaledVector(out, -room.dot(out)).normalize()
+        const size = 0.17 - t * 0.07
+        const blade = k.add(leafShape, GREENS[i % 2], ...at.toArray(), {...o, line: 0.4})
+        blade.scale.set(size * 0.62, size, size * 0.16)
+        blade.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(out.clone().cross(flat), out, flat))
+      }
+      k.add(tube(points, points.map((_, i) => 0.011 - i * 0.0006), 6, 2), GREENS[0], 0, 0, 0, {...o, line: 0.3})
+    })
+  }, g)
+  const beat = k.rand() * 6
+  k.tick(time => (g.rotation.z = Math.sin(time * 0.45 + beat) * 0.022))
 }
 
 // --- The station -----------------------------------------------------------
@@ -133,6 +172,44 @@ const screen = (kind: number) =>
       for (let i = 0; i < 6; i++) c.fillRect(26 + i * 36, 206, 24, i < 4 ? 24 : 6)
     }
   })
+
+/**
+ * A lit, painted material that draws the sun's shadows with rounder edges. The sun is low and stretches every
+ * step of the shadow map along the deck, where the usual narrow filter leaves an edge like a saw. This one
+ * averages five steps by five before the edge is cut, which irons the teeth out.
+ */
+const smoothShadowed = (k: Kit, map: THREE.Texture): THREE.Material => {
+  const material = k.mat('#ffffff', {map})
+  material.onBeforeCompile = shader => {
+    celShade(shader)
+    const swap = (from: string, to: string) => {
+      if (!shader.fragmentShader.includes(from)) throw new Error(`the toon shader no longer contains: ${from}`)
+      shader.fragmentShader = shader.fragmentShader.replace(from, () => to)
+    }
+    swap(
+      'float getShadow( sampler2D shadowMap',
+      `float smoothShadow( sampler2D map, vec2 size, float strength, float bias, float radius, vec4 coord ) {
+		vec3 p = coord.xyz / coord.w;
+		p.z += bias;
+		if ( p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0 ) return 1.0;
+		vec2 at = p.xy * size - 0.5;
+		vec2 first = floor( at ) - 2.0;
+		float open = 0.0;
+		for ( int i = 0; i < 6; i ++ ) for ( int j = 0; j < 6; j ++ ) {
+			vec2 cell = first + vec2( float( i ), float( j ) );
+			vec2 part = clamp( 3.0 - abs( cell - at ), 0.0, 1.0 );
+			open += part.x * part.y * step( p.z, unpackRGBAToDepth( textureLod( map, ( cell + 0.5 ) / size, 0.0 ) ) );
+		}
+		open /= 25.0;
+		float edge = clamp( fwidth( open ), 0.02, 0.5 );
+		return mix( 1.0, smoothstep( 0.5 - edge, 0.5 + edge, open ), strength );
+	}
+	float getShadow( sampler2D shadowMap`,
+    )
+    swap('getShadow( directionalShadowMap', 'smoothShadow( directionalShadowMap')
+  }
+  return material
+}
 
 /** The deck, painted in metres: plates, bolts, a walkway round the table and its markings. */
 const deck = (k: Kit) => {
@@ -200,7 +277,7 @@ const deck = (k: Kit) => {
       c.restore()
     }
   })
-  k.add(new THREE.PlaneGeometry(10.4, 11), k.mat('#ffffff', {map}), 0, 0, 0.2, {rx: -PI / 2, outline: false, cast: false})
+  k.add(new THREE.PlaneGeometry(10.4, 11), smoothShadowed(k, map), 0, 0, 0.2, {rx: -PI / 2, outline: false, cast: false})
 }
 
 const hull = (k: Kit) => {
@@ -248,12 +325,25 @@ const hull = (k: Kit) => {
       slab(k, 0.22, 2.35, 0.26, STEEL, side * 4.05, 5.25, z, {cast: false, rz: side * 0.72})
       slab(k, 0.05, 0.34, 0.12, k.glow(LAMP, 1.5), side * (WALL - 0.17), 3.5, z, {outline: false, cast: false})
     }
-    k.box(0.03, 0.16, 9.6, ORANGE, side * (WALL - 0.02), 3.32, 0.4, {...quiet, outline: false})
+    k.box(0.03, 0.16, 9.9, ORANGE, side * (WALL - 0.02), 3.32, 0, {...quiet, outline: false})
     // The skirting and the corner post also cover the seams, where a hair of sun would slip past the shadow.
     k.box(0.12, 0.16, 10, SLATE, side * (WALL - 0.03), 0.09, 0, quiet)
     k.box(0.3, 6, 0.16, STEEL, side * (WALL - 0.06), 3, RING.z + 0.06, {cast: false, outline: false})
     k.limb([side * 4.66, 1.72, -4.8], [side * 4.66, 1.72, 4], 0.03, ORANGE, quiet)
     for (const z of BAYS) for (const d of [-0.7, 0.7]) k.box(0.2, 0.03, 0.03, STEEL, side * 4.75, 1.72, z + d, {...quiet, line: 0.4})
+  }
+
+  // Above the band: an air duct with a grille in every bay, and seams where the panels of wall and slope meet.
+  for (const side of [-1, 1]) {
+    slab(k, 0.36, 0.42, 10, '#d3dae5', side * (WALL - 0.12), 4.5, 0.05, {cast: false, line: 0.7})
+    k.box(0.02, 0.05, 9.9, ORANGE, side * (WALL - 0.31), 4.36, 0.05, {...quiet, outline: false})
+    for (const z of BAYS) {
+      slab(k, 0.05, 0.24, 0.7, STEEL, side * (WALL - 0.31), 4.54, z, {...quiet, line: 0.5})
+      for (let i = 0; i < 3; i++) k.box(0.02, 0.03, 0.58, SLATE, side * (WALL - 0.34), 4.47 + i * 0.07, z, {...quiet, outline: false})
+      slab(k, 0.08, 0.56, 1.5, '#d3dae5', side * (WALL - 0.03), 3.82, z, {...quiet, line: 0.5})
+      // On the slope, whose inner face runs up and in towards the ceiling.
+      slab(k, 1.25, 0.06, 1.5, '#e6eaf1', side * 4.08, 5.23, z, {...quiet, line: 0.5, rz: side * -0.85})
+    }
   }
 
   // What fills each bay. The two sides carry the same kit in a different order.
@@ -292,10 +382,8 @@ const hull = (k: Kit) => {
   const rack = (side: number, z: number) => {
     slab(k, 0.62, 0.2, 1.55, WHITE, side * 4.5, 2.3, z)
     k.box(0.5, 0.02, 1.4, '#4a3a30', side * 4.5, 2.405, z, {outline: false, cast: false})
-    for (let i = 0; i < 5; i++) {
-      lettuce(k, side * 4.42, 2.4, z - 0.6 + i * 0.3, 0.9)
-      trailer(k, side * 4.22, 2.41, z - 0.62 + i * 0.3, 0.35 + k.rand() * 0.45, -side)
-    }
+    for (let i = 0; i < 5; i++) lettuce(k, side * 4.42, 2.4, z - 0.6 + i * 0.3, 0.9)
+    vines(k, side * 4.24, 2.42, -side, [0, 1, 2, 3, 4].map(i => z - 0.62 + i * 0.3), 0.46)
   }
   // Under the rail every bay has a lower panel, screwed on, with a slot or a socket in it.
   for (const side of [-1, 1]) {
@@ -311,6 +399,7 @@ const hull = (k: Kit) => {
     })
   }
   const [a, b, c, d] = BAYS
+  for (const side of [-1, 1]) sheet(stencil(side < 0 ? 'A-05' : 'B-15', 'AIR RETURN'), 0.7, 0.35, side, 3.84, a + 0.1)
   rack(-1, a)
   rack(1, a)
   board(-1, b, 0)
@@ -348,15 +437,18 @@ const hull = (k: Kit) => {
     orangeTree(k, x - side * 0.08, 0.64, -3.45, side < 0 ? 1.05 : 1.15)
     for (const [i, dx] of [0.2, -0.18, 0.2].entries()) tomato(k, x + side * dx, 0.64, -2.7 + i * 0.36, 0.98 - i * 0.08, i === 1 ? '#ffb13a' : '#e8452f')
     for (let i = 0; i < 8; i++) lettuce(k, x + (i % 2 ? 0.22 : -0.22), 0.65, -1.62 + Math.floor(i / 2) * 0.46, 1)
-    for (let i = 0; i < 9; i++) trailer(k, x - side * 0.43, 0.66, -4.45 + i * 0.3 + k.rand() * 0.14, 0.18 + k.rand() * 0.26, -side)
+    vines(k, x - side * 0.43, 0.67, -side, Array.from({length: 9}, (_, i) => -4.45 + i * 0.3 + k.rand() * 0.14), 0.56)
   }
 
   // Loose kit on the deck beside the player: a crate and a tank on one side, seedling trays on the other.
-  k.rbox(0.72, 0.6, 0.72, WHITE, -3.75, 0.315, 1.05)
-  for (const z of [0.84, 1.26]) slab(k, 0.76, 0.64, 0.07, ORANGE, -3.75, 0.325, z, {line: 0.5})
-  slab(k, 0.1, 0.12, 0.2, SLATE, -3.38, 0.42, 1.05, quiet)
-  k.cyl(0.2, 0.2, 0.5, '#4f8fd8', -3.8, 0.88, 1.05, {seg: 24})
-  k.cyl(0.09, 0.14, 0.09, STEEL, -3.8, 1.17, 1.05, {seg: 16, line: 0.6})
+  const [cx, cz] = [-3.95, 0.86]
+  k.rbox(0.72, 0.6, 0.72, WHITE, cx, 0.315, cz)
+  for (const dz of [-0.27, 0.27]) slab(k, 0.76, 0.64, 0.07, ORANGE, cx, 0.325, cz + dz, {line: 0.5})
+  k.add(new THREE.PlaneGeometry(0.4, 0.2), k.mat('#ffffff', {map: stencil('SEED', 'KEEP DRY')}), cx + 0.365, 0.34, cz, {ry: PI / 2, outline: false, cast: false})
+  k.cyl(0.2, 0.2, 0.5, '#4f8fd8', cx - 0.05, 0.88, cz, {seg: 24})
+  k.cyl(0.204, 0.204, 0.09, WHITE, cx - 0.05, 0.92, cz, {seg: 24, outline: false})
+  k.cyl(0.09, 0.14, 0.09, STEEL, cx - 0.05, 1.17, cz, {seg: 16, line: 0.6})
+  k.add(new THREE.TorusGeometry(0.055, 0.014, 8, 20), ORANGE, cx - 0.05, 1.25, cz, {line: 0.4, ry: 0.6})
   for (let i = 0; i < 2; i++) {
     slab(k, 0.8, 0.05, 0.8, STEEL, 3.8, 0.12 + i * 0.52, 1.1, {line: 0.7})
     for (const dx of [-0.36, 0.36]) for (const dz of [-0.36, 0.36]) if (!i) k.cyl(0.02, 0.02, 0.62, SLATE, 3.8 + dx, 0.33, 1.1 + dz, {seg: 8, line: 0.4})
@@ -370,6 +462,193 @@ const hull = (k: Kit) => {
 
 // --- Outside ---------------------------------------------------------------
 
+/**
+ * The planet, so near that only the top of it fits the window. The seat never moves, so it is a patch of a
+ * ball, just what the window shows, and everything on it is placed by where the player sees it: `around` is
+ * the angle round the disc, 0 at the top and growing to the right, and `out` is how far from the disc's
+ * middle, in degrees at the eye. Painted that way, nothing near the edge is squashed into streaks.
+ */
+const planet = (k: Kit) => {
+  const [R, middle, eye] = [60, new THREE.Vector3(13, -53, -64), new THREE.Vector3(0, 1.4, 1.31)]
+  const near = eye.clone().sub(middle)
+  const D = near.length()
+  near.normalize()
+  const right = new THREE.Vector3(0, 1, 0).cross(near).normalize()
+  const up = near.clone().cross(right)
+  const DEG = PI / 180
+  /** Where the disc ends, in degrees at the eye, and the part of it that is painted. */
+  const EDGE = Math.asin(R / D) / DEG
+  const [inner, outer] = [26, 45]
+  const far = {outline: false, cast: false, receive: false}
+
+  /** A strip of the ball between two edges, each given as an angle round the disc for any angle down the ball. */
+  const strip = (r: number, from: (down: number) => number, to: (down: number) => number, columns: number) => {
+    const [rows, first, last] = [44, 12.9 * DEG, 47.5 * DEG]
+    const position: number[] = []
+    const uv: number[] = []
+    const index: number[] = []
+    const p = new THREE.Vector3()
+    for (let row = 0; row <= rows; row++) {
+      const down = first + ((last - first) * row) / rows
+      const out = Math.atan2(R * Math.sin(down), D - R * Math.cos(down)) / DEG
+      const [a, b] = [from(down), to(down)]
+      for (let column = 0; column <= columns; column++) {
+        const around = a + ((b - a) * column) / columns
+        p.copy(near).multiplyScalar(Math.cos(down))
+        p.addScaledVector(up, Math.sin(down) * Math.cos(around)).addScaledVector(right, Math.sin(down) * Math.sin(around)).multiplyScalar(r)
+        position.push(p.x, p.y, p.z)
+        uv.push(around / PI + 0.5, (out - inner) / (outer - inner))
+        if (!row || !column) continue
+        const at = row * (columns + 1) + column
+        index.push(at, at - 1, at - columns - 2, at, at - columns - 2, at - columns - 1)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+    geometry.setIndex(index)
+    return geometry
+  }
+
+  /** A canvas laid over half a turn of the disc. `trace` outlines a shape given in degrees round its own middle. */
+  type Trace = (around: number, out: number, points: [number, number][]) => void
+  const ground = (w: number, h: number, draw: (c: CanvasRenderingContext2D, trace: Trace) => void) => {
+    const map = painting(w, h, c => {
+      draw(c, (around, out, points) => {
+        // A gentle squash towards the edge says "ball" without crushing the shape.
+        const squash = Math.max(0.42, Math.sqrt(1 - Math.min(1, out / EDGE) ** 2))
+        const spread = 1 / Math.sin(out * DEG)
+        c.beginPath()
+        // The picture repeats, so whatever crosses one end comes back in at the other.
+        for (const turn of [-180, 0, 180]) {
+          points.forEach(([x, y], i) => {
+            const [px, py] = [((around + turn + x * spread + 90) / 180) * w, ((outer - out - y * squash) / (outer - inner)) * h]
+            if (i) c.lineTo(px, py)
+            else c.moveTo(px, py)
+          })
+          c.closePath()
+        }
+      })
+    })
+    map.wrapS = THREE.RepeatWrapping
+    return map
+  }
+
+  const ring = (count: number, at: (a: number) => [number, number]) => Array.from({length: count}, (_, i) => at((i / count) * PI * 2))
+  /** A coast: a round shape with bays and capes. The same `seed` at another size stays inside the first. */
+  const coast = (r: number, long: number, seed: number) =>
+    ring(90, a => {
+      const reach = r * (0.8 + 0.2 * Math.sin(a * 2 + seed) + 0.13 * Math.sin(a * 3 + seed * 2.3) + 0.07 * Math.sin(a * 7 + seed * 5) + 0.035 * Math.sin(a * 13 + seed))
+      return [Math.cos(a) * reach * long, Math.sin(a) * reach]
+    })
+  /** A long flat cloud with round ends and a slightly lumpy back. */
+  const streak = (long: number, thick: number, bend: number, dx: number, dy: number) =>
+    ring(72, a => {
+      const [t, s] = [Math.cos(a), Math.sin(a)]
+      const x = Math.sign(t) * Math.abs(t) ** 0.7
+      return [dx + x * long, dy + bend * (1 - x * x) + s * thick * (s > 0 ? 1.1 + 0.3 * Math.sin(x * 7 + dx * 3) : 0.8)]
+    })
+  /** One arm of a cyclone: a spiral that starts broad at the eye and tapers to nothing. */
+  const arm = (size: number, start: number) => {
+    const side = (edge: number) =>
+      Array.from({length: 61}, (_, i): [number, number] => {
+        const t = i / 60
+        const r = size * (0.17 + 0.83 * t ** 1.15) + edge * size * 0.13 * (1 - t) ** 0.8 * Math.min(1, 0.5 + t * 4)
+        const a = start - t * 4
+        return [Math.cos(a) * r, Math.sin(a) * r]
+      })
+    return [...side(1), ...side(-1).reverse()]
+  }
+
+  const map = ground(4096, 1024, (c, trace) => {
+    const fill = (color: string, around: number, out: number, points: [number, number][]) => {
+      c.fillStyle = color
+      trace(around, out, points)
+      c.fill()
+    }
+    c.fillStyle = '#2468cc'
+    c.fillRect(0, 0, 4096, 1024)
+    for (let i = 0; i < 16; i++) fill('#2f7bdc', -90 + i * 11.3 + k.rand() * 6, 28 + k.rand() * 15, coast(2.4 + k.rand() * 2.2, 2, k.rand() * 6))
+    // Land: shallows, coast, and dry or wooded country inland. The first two are the ones on show at the start.
+    const lands = [[-47, 37.4, 6, 0.6], [2, 36.5, 3.6, 2.2], [36, 40, 3.2, 4], [58, 34, 5, 1.1], [80, 39, 3.6, 3.1], [-74, 33, 3.4, 5]]
+    lands.forEach(([around, out, r, seed], i) => {
+      fill('#5fb4ee', around, out, coast(r + 0.55, 1.5, seed))
+      fill('#3f9a6a', around, out, coast(r, 1.5, seed))
+      fill(i % 2 ? '#58b070' : '#c9b37a', around, out, coast(r * 0.62, 1.6, seed + 0.25))
+      fill(i % 2 ? '#c9b37a' : '#58b070', around + 1.6, out - 0.4, coast(r * 0.26, 1.7, seed + 2))
+    })
+    // Weather: cyclones, and long streaks in loose groups. Each shape is laid down twice, first as its flat blue shadow.
+    const clouds: [number, number, [number, number][]][] = []
+    const eyes: typeof clouds = []
+    for (const [around, out, size] of [[14.5, 37.6, 4.6], [-64, 40.5, 3], [66, 39.5, 4.2]]) {
+      for (let i = 0; i < 3; i++) clouds.push([around, out, arm(size, 1 + (i / 3) * PI * 2)])
+      clouds.push([around, out, ring(40, a => [Math.cos(a) * size * 0.27, Math.sin(a) * size * 0.27])])
+      eyes.push([around, out, ring(24, a => [Math.cos(a) * size * 0.09, Math.sin(a) * size * 0.09])])
+    }
+    for (const [around, out] of [[-59, 36.5], [-33, 34], [-30, 41.2], [-17, 36], [-8, 41.6], [4, 32.5], [24, 32], [29, 42], [43, 37], [50, 42], [76, 32], [85, 42], [-82, 38]]) {
+      for (let n = 0; n < 3; n++) clouds.push([around, out, streak(1.3 + k.rand() * 1.7, 0.62 + k.rand() * 0.35, 0.1 + k.rand() * 0.25, (k.rand() - 0.5) * 3.6, (n - 1) * 1.25)])
+    }
+    for (const [color, dx, dy] of [['#1d58b4', 0.35, 0.28], ['#f2f7ff', 0, 0]] as const) for (const [around, out, points] of clouds) fill(color, around + dx, out - dy, points)
+    for (const [around, out, points] of eyes) fill('#1d58b4', around, out, points)
+  })
+  k.add(strip(R, () => -84 * DEG, () => 62 * DEG, 150), new THREE.MeshBasicMaterial({map, fog: false}), ...middle.toArray(), far)
+
+  // Air: two flat bands that follow the edge and thin out on the night side.
+  for (const [wide, color, opacity] of [[2.9, '#3f8cff', 0.35], [1.25, '#a8deff', 0.95]] as const) {
+    const position: number[] = []
+    const index: number[] = []
+    for (let i = 0; i <= 160; i++) {
+      const around = -84 + (i / 160) * 146
+      const thin = 1 - 0.75 * THREE.MathUtils.smoothstep(around, -5, 34)
+      for (const out of [EDGE - 0.6, EDGE + wide * thin]) {
+        const p = new THREE.Vector3().addScaledVector(up, Math.cos(around * DEG)).addScaledVector(right, Math.sin(around * DEG)).multiplyScalar(D * Math.tan(out * DEG))
+        position.push(p.x, p.y, p.z)
+      }
+      if (i) index.push(i * 2, i * 2 + 1, i * 2 - 2, i * 2 + 1, i * 2 - 1, i * 2 - 2)
+    }
+    const band = new THREE.BufferGeometry()
+    band.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+    band.setIndex(index)
+    const air = k.glow(color, 0.9, {fog: false, opacity})
+    air.side = THREE.DoubleSide
+    k.add(band, air, ...middle.toArray(), far)
+  }
+
+  // Night: the same dark laid on in steps, each beginning a little further round, so dusk falls in flat tones
+  // along the curve of the ball. It points away from the sun, and a little towards the seat.
+  const [lean, towards] = [133 * DEG, 24 * DEG]
+  const dusk = (step: number) => (down: number) => {
+    const line = (0.02 + step * 0.075 - Math.cos(down) * Math.sin(towards)) / (Math.sin(down) * Math.cos(towards))
+    return lean - Math.acos(THREE.MathUtils.clamp(line, -1, 1)) + 0.012 * Math.sin(down * 19 + step * 2) + 0.006 * Math.sin(down * 43 + step)
+  }
+  const end = () => 62 * DEG
+  const shade = k.glow('#061033', 1, {fog: false, opacity: 0.36})
+  for (let step = 0; step < 5; step++) k.add(strip(R * 1.0006 + step * 0.01, dusk(step), end, 40), shade, ...middle.toArray(), far).renderOrder = 1 + step
+
+  // Cities, in clusters with roads between them, on the dark part only.
+  const lights = ground(2048, 512, (c, trace) => {
+    c.fillStyle = '#ffffff'
+    const spot = (around: number, out: number, r: number) => {
+      trace(around, out, ring(10, a => [Math.cos(a) * r, Math.sin(a) * r]))
+      c.fill()
+    }
+    for (let i = 0; i < 46; i++) {
+      const [around, out] = [-90 + i * 3.9 + k.rand() * 3, 28 + ((i * 0.618) % 1) * 15.5]
+      spot(around, out, 0.24)
+      // Thick in the middle and thinner outwards, like any town from above.
+      for (let n = 0; n < 13; n++) {
+        const [a, r] = [k.rand() * PI * 2, 0.35 + k.rand() * k.rand() * 2.4]
+        spot(around + Math.cos(a) * r, out + Math.sin(a) * r * 0.4, 0.09 + k.rand() * 0.08)
+      }
+    }
+  })
+  const lamps = new THREE.MeshBasicMaterial({map: lights, transparent: true, depthWrite: false, fog: false, color: new THREE.Color('#ffc878').multiplyScalar(1.5)})
+  k.add(strip(R * 1.0006 + 0.06, dusk(2.4), end, 40), lamps, ...middle.toArray(), far).renderOrder = 6
+
+  // The ground slides past sideways, lights and all, while the night stays where it is.
+  k.tick(time => (map.offset.x = lights.offset.x = (time * 0.0012) % 1))
+}
+
 const space = (k: Kit) => {
   const far = {outline: false, cast: false, receive: false}
   // Far behind the planet, so none of them shows in front of it.
@@ -377,103 +656,7 @@ const space = (k: Kit) => {
   k.particles(110, '#bcd8ff', 1.7, [0, 20, -160], [330, 210, 20], [0, 0, 0], {fog: false})
   orb(k, '#fff6e6', 3, 1.9, -16.5, 16.2, -70)
 
-  // The planet is so near that only the top of it fits the window. It is painted, not lit: the day side,
-  // then a night side laid over it.
-  const R = 60
-  const at: Vec = [13, -53, -64]
-  const land = ['#3f9a6a', '#58b070', '#c9b37a']
-  const map = painting(2048, 2048, c => {
-    c.fillStyle = '#2468cc'
-    c.fillRect(0, 0, 2048, 2048)
-    const blob = (x: number, y: number, r: number, stretch: number, color: Col) => {
-      c.fillStyle = color as string
-      c.beginPath()
-      const turn = k.rand() * 6
-      for (let i = 0; i < 26; i++) {
-        const a = (i / 26) * PI * 2
-        const reach = r * (0.62 + 0.22 * Math.sin(a * 3 + turn) + 0.12 * Math.sin(a * 7 + turn * 2) + k.rand() * 0.12)
-        c.lineTo(x + Math.cos(a) * reach * stretch, y + Math.sin(a) * reach)
-      }
-      c.fill()
-    }
-    for (let i = 0; i < 34; i++) blob(k.rand() * 2048, 500 + k.rand() * 1048, 90 + k.rand() * 130, 1.5, '#3080e0')
-    for (let i = 0; i < 15; i++) {
-      const [x, y, r] = [(i + k.rand() * 0.7) * 137, 620 + k.rand() * 800, 60 + k.rand() * 90]
-      blob(x, y, r + 16, 1.2, '#5fb4ee')
-      blob(x, y, r, 1.2, land[0])
-      blob(x + r * 0.1, y - r * 0.1, r * 0.62, 1.2, land[1 + (i % 2)])
-    }
-    // Clouds: long streaks in bands and a few cyclones, each with a flat blue shadow.
-    c.lineCap = 'round'
-    const strokes: (() => void)[] = []
-    for (let i = 0; i < 44; i++) {
-      const [x, y] = [k.rand() * 2048, 480 + k.rand() * 1088]
-      for (let n = 0; n < 4; n++) {
-        const [dx, dy, w, long, bend] = [(k.rand() - 0.5) * 90, (n - 1.5) * 19, 7 + k.rand() * 13, 18 + k.rand() * 62, (k.rand() - 0.5) * 40]
-        strokes.push(() => {
-          c.lineWidth = w
-          c.beginPath()
-          c.moveTo(x + dx - long, y + dy)
-          c.quadraticCurveTo(x + dx, y + dy + bend, x + dx + long, y + dy)
-          c.stroke()
-        })
-      }
-    }
-    for (let i = 0; i < 7; i++) {
-      const [x, y, s] = [150 + i * 290, 700 + k.rand() * 640, 0.7 + k.rand() * 0.6]
-      for (let arm = 0; arm < 3; arm++) {
-        strokes.push(() => {
-          for (let n = 0; n < 22; n++) {
-            const a = arm * 2.1 + n * 0.17
-            c.lineWidth = (26 - n) * s
-            c.beginPath()
-            c.arc(x, y, (14 + n * 4.6) * s, a, a + 0.2)
-            c.stroke()
-          }
-        })
-      }
-    }
-    for (const [color, dx, dy] of [['#1d58b4', 7, 10], ['#f2f7ff', 0, 0]] as const) {
-      c.save()
-      c.translate(dx, dy)
-      c.strokeStyle = color
-      for (const stroke of strokes) stroke()
-      c.restore()
-    }
-  })
-  map.wrapS = THREE.RepeatWrapping
-  map.repeat.set(2, 1)
-  // Its axis points at the window, so the ground slides past sideways and the poles stay out of sight.
-  const axis = new THREE.Group()
-  axis.position.set(...at)
-  axis.rotation.x = 1.92
-  k.root.add(axis)
-  const planet = k.add(new THREE.SphereGeometry(R, 128, 96), new THREE.MeshBasicMaterial({map, fog: false}), 0, 0, 0, {...far, parent: axis})
-  k.tick((_, delta) => (planet.rotation.y += delta * 0.004))
-  // Air: two flat rims, shifted towards the sun so they thin out on the night side.
-  for (const [size, color, opacity] of [[1.045, '#3f8cff', 0.35], [1.018, '#a8deff', 0.95]] as const) {
-    const air = k.add(new THREE.SphereGeometry(R * size, 96, 40), k.glow(color, 0.9, {fog: false, opacity}), at[0] - 0.7, at[1] + 0.2, at[2], far)
-    ;(air.material as THREE.MeshBasicMaterial).side = THREE.BackSide
-  }
-  const night = new THREE.Group()
-  night.position.set(...at)
-  night.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0.12, 0.1).normalize())
-  k.root.add(night)
-  for (const [size, spread, opacity] of [[1.002, 1.53, 0.45], [1.004, 1.45, 0.88]]) {
-    k.add(new THREE.SphereGeometry(R * size, 128, 40, 0, PI * 2, 0, spread), k.glow('#071236', 1, {fog: false, opacity}), 0, 0, 0, {...far, parent: night})
-  }
-  k.batch(() => {
-    // Cities, in clusters.
-    const city = k.glow('#ffc878', 1.5, {fog: false})
-    for (let i = 0; i < 110; i++) {
-      const [polar, around] = [0.8 + k.rand() * 0.6, k.rand() * PI * 2]
-      for (let n = 0; n < 7; n++) {
-        const [p, a] = [polar + (k.rand() - 0.5) * 0.07, around + (k.rand() - 0.5) * 0.08]
-        const r = R * 1.006
-        k.add(new THREE.OctahedronGeometry(0.1 + k.rand() * 0.14), city, Math.sin(p) * Math.cos(a) * r, Math.cos(p) * r, Math.sin(p) * Math.sin(a) * r, {...far, parent: night})
-      }
-    }
-  }, night)
+  planet(k)
 
   // The far rim of the station, a wheel turning slowly in the upper right of the window.
   const tilt = new THREE.Group()
@@ -525,12 +708,12 @@ const space = (k: Kit) => {
 
 // --- Things adrift ---------------------------------------------------------
 
-/** Something loose in the air: it bobs about its place and turns over slowly. */
+/** Something loose in the air: it bobs about its place and turns over slowly. It throws no shadow, which would lie on the felt like a stain. */
 const adrift = (k: Kit, at: Vec, turn: Vec, make: (o: Opt) => void) => {
   const g = new THREE.Group()
   g.position.set(...at)
   k.root.add(g)
-  k.batch(() => make({parent: g, line: 0.6}), g)
+  k.batch(() => make({parent: g, line: 0.6, cast: false}), g)
   const [px, py, pz] = [k.rand() * 6, k.rand() * 6, k.rand() * 6]
   k.tick((time, delta) => {
     g.position.set(at[0] + Math.sin(time * 0.23 + px) * 0.09, at[1] + Math.sin(time * 0.31 + py) * 0.07, at[2] + Math.sin(time * 0.19 + pz) * 0.08)
@@ -547,8 +730,8 @@ const floating = (k: Kit) => {
   const drops: [Vec, number][] = [[[1.42, 1.44, -2.3], 0.095], [[1.6, 1.58, -2.4], 0.05], [[1.26, 1.34, -2.25], 0.034], [[-1.42, 1.34, -2.2], 0.075], [[-1.24, 1.42, -2.25], 0.036]]
   drops.forEach(([at, r], i) => {
     const g = adrift(k, at, [0, 0, 0], o => {
-      k.ball(r, water, 0, 0, 0, {...o, cast: false})
-      k.ball(r * 0.24, k.glow('#ffffff', 1), -r * 0.42, r * 0.42, r * 0.72, {...o, outline: false, cast: false})
+      k.ball(r, water, 0, 0, 0, o)
+      k.ball(r * 0.24, k.glow('#ffffff', 1), -r * 0.42, r * 0.42, r * 0.72, {...o, outline: false})
     })
     k.tick(time => {
       const wobble = Math.sin(time * 1.7 + i) * 0.09
@@ -638,6 +821,11 @@ const dressDealer = (k: Kit) => {
     k.add(new THREE.TorusGeometry(0.125, 0.0035, 6, 48, PI), '#eaf8ff', ...dome, {...h, outline: false})
     k.add(new THREE.TorusGeometry(0.104, 0.005, 6, 16, 0.6), '#ffffff', 0, 0.158, 0.03, {...h, rz: 2.1, outline: false})
   }, head)
+  // A short warm grow bar, fitted over the aerial's own lamp.
+  k.batch(() => {
+    k.limb([0.02, 0.241, 0], [0.075, 0.24, 0], 0.018, k.glow('#ff8420', 1.4), {...h, outline: false})
+    k.rbox(0.09, 0.014, 0.03, SLATE, 0.045, 0.261, 0, {...h, line: 0.3})
+  }, head)
   k.add(new THREE.SphereGeometry(0.125, 32, 14, 0, PI * 2, 0, PI / 2), k.glow('#9fe4ff', 0.9, {opacity: 0.16}), ...dome, {parent: head})
 }
 
@@ -646,10 +834,14 @@ const dressTable = (k: Kit) => {
   const quiet = {...o, cast: false}
   // The round table's middle line, along the crown of its rail.
   const rail = (a: number): Vec => [Math.cos(a) * 1.095, 0.83, -0.405 + Math.sin(a) * 0.89]
-  // A hook over the rail, cut in one piece from its side view.
-  const hook = [[-0.083, -0.014], [-0.083, 0.014], [0.092, 0.014], [0.092, -0.078], [0.064, -0.078], [0.064, -0.014]]
-  const clamp = new THREE.ExtrudeGeometry(new THREE.Shape(hook.map(([out, y]) => new THREE.Vector2(out, y))), {depth: 0.085, bevelEnabled: false})
-  clamp.translate(0, 0, -0.0425).rotateY(-PI / 2)
+  // A latch over the rail, cut in one piece from its side view. Its inner side runs just inside the padding all the
+  // way round, so the two meet in one clean line and no corner of the outline comes up through the rail.
+  const hook = [
+    [-0.088, -0.022], [-0.088, -0.004], [-0.066, 0.014], [0.05, 0.014], [0.082, -0.006], [0.092, -0.026], [0.092, -0.066], [0.08, -0.08],
+    [0.036, -0.08], [0.052, -0.06], [0.058, -0.044], [0.05, -0.022], [0.034, -0.01], [-0.034, -0.01], [-0.05, -0.022],
+  ]
+  const clamp = new THREE.ExtrudeGeometry(new THREE.Shape(hook.map(([out, y]) => new THREE.Vector2(out, y))), {depth: 0.075, bevelThickness: 0.005, bevelSize: 0.005, bevelOffset: -0.005, bevelSegments: 1})
+  clamp.translate(0, 0, -0.0375).rotateY(-PI / 2)
   k.batch(() => {
     // Latches where the padded rail comes apart in sections, each with a small lamp.
     for (const a of [0.62, PI - 0.62, 1.2, PI - 1.2, -0.35, PI + 0.35]) {
@@ -676,6 +868,7 @@ const dressTable = (k: Kit) => {
     // The player's drink, in a pouch with a straw, held down by a magnet.
     const [x, z] = [0.72, 0.03]
     k.cyl(0.05, 0.055, 0.014, SLATE, x, 0.81, z, {...o, seg: 24})
+    k.foot(0.055, x, 0.8, z, o)
     k.cyl(0.04, 0.042, 0.1, WHITE, x, 0.865, z, {...o, seg: 24})
     k.cyl(0.0425, 0.0425, 0.035, ORANGE, x, 0.862, z, {...quiet, seg: 24, outline: false})
     k.cyl(0.028, 0.04, 0.022, STEEL, x, 0.926, z, {...o, seg: 20})
@@ -712,6 +905,11 @@ export const orbitalGarden: SceneDef = {
           c.beginPath()
           c.arc(Math.cos(a) * r * 1.2, -500 + Math.sin(a) * r, 13 + (i % 3) * 7, 0, PI * 2)
           c.fill()
+          // A second line round it, or a lone dot on the felt passes for a stain.
+          c.lineWidth = 4
+          c.beginPath()
+          c.arc(Math.cos(a) * r * 1.2, -500 + Math.sin(a) * r, 27 + (i % 3) * 7, 0, PI * 2)
+          c.stroke()
         }
       }
       c.lineWidth = 3
@@ -729,26 +927,41 @@ export const orbitalGarden: SceneDef = {
     skin: '#d8dce6', cloth: '#eef1f6', accent: ORANGE, hair: '#888888', eye: '#5ad8ff', shirt: '#cdd5e2', gloves: '#3aa864', metal: '#aab4c4',
   },
   cardBack: '#22406e',
-  // A planet inside the station's ring, with a leaf above.
+  // A ringed planet with a seedling growing on it.
   cardArt: c => {
+    const pale = c.fillStyle
+    // A plain disc behind it all, so the shared rays stay out of the picture.
+    c.fillStyle = '#22406e'
     c.beginPath()
-    c.arc(0, 20, 74, 0, PI * 2)
+    c.arc(0, 0, 190, 0, PI * 2)
     c.fill()
-    c.lineWidth = 16
+    c.lineWidth = 8
+    c.stroke()
+    c.fillStyle = pale
     c.beginPath()
-    c.ellipse(0, 20, 150, 48, -0.35, -0.35, PI + 0.35)
+    c.arc(0, 42, 86, 0, PI * 2)
+    c.fill()
+    // The ring passes in front of the planet, with a dark gap either side of it.
+    for (const [color, wide] of [['#22406e', 38], [pale, 17]] as const) {
+      c.strokeStyle = color
+      c.lineWidth = wide
+      c.beginPath()
+      c.ellipse(0, 42, 152, 36, -0.42, -0.5, PI + 0.5)
+      c.stroke()
+    }
+    // The seedling stands on a proper stem: leaves sitting right on the planet would make it a fruit.
+    c.lineWidth = 13
+    c.beginPath()
+    c.moveTo(0, -40)
+    c.lineTo(0, -92)
     c.stroke()
     for (const side of [-1, 1]) {
       c.beginPath()
-      c.moveTo(0, -70)
-      c.quadraticCurveTo(side * 12, -170, side * 92, -178)
-      c.quadraticCurveTo(side * 92, -92, 0, -70)
+      c.moveTo(0, -88)
+      c.quadraticCurveTo(side * 6, -146, side * 78, -148)
+      c.quadraticCurveTo(side * 66, -88, 0, -88)
       c.fill()
     }
-    c.lineWidth = 6
-    c.beginPath()
-    c.arc(0, 0, 220, 0, PI * 2)
-    c.stroke()
   },
   build: k => {
     k.batch(() => {
@@ -758,6 +971,12 @@ export const orbitalGarden: SceneDef = {
     // Lamps: one under each grow bar, and the ceiling's light on the side of things the sun does not reach.
     for (const side of [-1, 1]) k.point('#e4f4ff', 1.6, side * 3.6, 1.8, -2.4, 4)
     k.point('#cfe2ff', 15, 0, 4.8, 2.6, 16)
+    // The sun only has to throw shadows over the part of the room the player can see. Fitted to that, the
+    // same map draws edges about a third finer.
+    const {shadow} = k.keyLight as THREE.DirectionalLight
+    Object.assign(shadow.camera, {left: -6.6, right: 5.6, bottom: -3.4, top: 6.6})
+    shadow.camera.updateProjectionMatrix()
+    shadow.normalBias = 0.006
     space(k)
     floating(k)
     dressDealer(k)

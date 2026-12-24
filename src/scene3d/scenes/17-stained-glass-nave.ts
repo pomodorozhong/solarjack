@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
-import {drape, frontOf, tube, type Hem, type Ring} from '../shapes.ts'
+import {contrast, drape, frontOf, loft, sheet, sweep, tube, type Hem, type Ring} from '../shapes.ts'
+import {faceOf} from '../dealer.ts'
+import {edgeOf} from '../table.ts'
 import {PI, base} from './props.ts'
 
 type P = [number, number]
@@ -16,11 +18,12 @@ const DARK = '#3b3658'
 const OAK = '#5b3524'
 const GOLD = '#d0a040'
 
-// Where the hall ends, where its arcades and outer walls stand, and where the piers are.
+// Where the hall ends, where its arcades and outer walls stand, and where the piers are. The third pair
+// stands behind the player: any nearer, and a full turn of the head shows its foot without its shaft.
 const END = -7.7
 const NAVE = 4.4
 const AISLE = 7
-const PIERS = [-5.2, -1.9, 1.4, 4.7]
+const PIERS = [-5.2, -1.9, 2.3, 5.2]
 
 const RUBY = ['#c4142e', '#e2352c', '#8c0c2c', '#ee6230']
 const AMBER = ['#e58a10', '#f4b424', '#c65c0c', '#ffd050']
@@ -184,6 +187,20 @@ const paintGlass = (c: Pen, glass: Glass, to: (p: P) => P, lead: number) => {
   c.restore()
 }
 
+/** The outline round a cloud of points, for the shadow of a box. */
+const hull = (points: THREE.Vector2[]): THREE.Vector2[] => {
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y)
+  const half = (list: THREE.Vector2[]) => {
+    const out: THREE.Vector2[] = []
+    for (const p of list) {
+      while (out.length > 1 && out[out.length - 1].clone().sub(out[out.length - 2]).cross(p.clone().sub(out[out.length - 1])) <= 0) out.pop()
+      out.push(p)
+    }
+    return out.slice(0, -1)
+  }
+  return [...half(sorted), ...half(sorted.reverse())]
+}
+
 const picture = (w: number, h: number, paint: (c: Pen) => void) => {
   const canvas = document.createElement('canvas')
   canvas.width = w
@@ -246,15 +263,15 @@ const pavement = () => {
       c.fill()
       c.stroke()
     }
-    c.fillStyle = '#8b86a8'
+    c.fillStyle = '#686480'
     c.fillRect(0, 0, 512, 512)
-    c.strokeStyle = '#1c182c'
+    c.strokeStyle = '#14101f'
     c.lineWidth = 5
-    for (const [x, y, color] of [[0, 0, '#8e88ac'], [256, 0, '#7a7499'], [0, 256, '#7a7499'], [256, 256, '#8e88ac']] as const) {
+    for (const [x, y, color] of [[0, 0, '#69648a'], [256, 0, '#59547a'], [0, 256, '#59547a'], [256, 256, '#69648a']] as const) {
       tile([[x, y], [x + 256, y], [x + 256, y + 256], [x, y + 256]], color)
-      tile([[x + 128, y + 66], [x + 190, y + 128], [x + 128, y + 190], [x + 66, y + 128]], color === '#8e88ac' ? '#6a6489' : '#968fb4')
+      tile([[x + 128, y + 66], [x + 190, y + 128], [x + 128, y + 190], [x + 66, y + 128]], color === '#69648a' ? '#4b466b' : '#726b94')
     }
-    for (const x of [0, 256, 512]) for (const y of [0, 256, 512]) tile([[x, y - 46], [x + 46, y], [x, y + 46], [x - 46, y]], '#37325a')
+    for (const x of [0, 256, 512]) for (const y of [0, 256, 512]) tile([[x, y - 46], [x + 46, y], [x, y + 46], [x - 46, y]], '#28244a')
   })
   map.wrapS = map.wrapT = THREE.RepeatWrapping
   return map
@@ -287,8 +304,9 @@ export const stainedGlassNave: SceneDef = {
   fog: ['#120e22', 0.028],
   hemi: ['#6a68b0', '#2c2140', 0.7],
   // A lamp hung in the nave above and behind the player: it lights the table and the dealer's face and
-  // is spent before it reaches the far wall, so the glass owns the dark.
-  key: {color: '#ffe6bc', power: 29, pos: [1.7, 4.5, 2.5], spot: true},
+  // is spent before it reaches the far wall, so the glass owns the dark. Its light falls in flat zones:
+  // the bright one ends just past the table and the dealer, the dim one just short of the wall.
+  key: {color: '#ffe6bc', power: 24.5, pos: [1.2, 4.4, 2], spot: true, step: true, reach: 9.5},
   bloom: [0.32, 0.45, 1],
   floor: 0.13,
   // Heavy and black, like the lead between the panes.
@@ -327,6 +345,7 @@ export const stainedGlassNave: SceneDef = {
   },
   dealer: {
     head: 'human', hat: 'hood', outfit: 'robe', expression: 'calm', facialHair: 'moustache',
+    mouth: '#8a5040', hem: GOLD,
     skin: '#d9a884', cloth: '#ece2ca', accent: '#6a2a9c', hair: '#a19cab', eye: '#3a2a6a', shirt: '#f6eeda', metal: GOLD,
   },
   cardBack: '#4a2488',
@@ -353,6 +372,8 @@ export const stainedGlassNave: SceneDef = {
     c.fill()
   },
   build: k => {
+    // A narrower cone than usual, or the edge of the lamp's light would show on the aisle walls.
+    if (k.keyLight instanceof THREE.SpotLight) k.keyLight.angle = 0.76
     // --- The windows, and the light that comes through them ---
     // Seen from the seat the wheel stands exactly behind the dealer's head, like a halo.
     const rose = roseGlass(0, 2.26, 1.65, 0.56)
@@ -376,8 +397,8 @@ export const stainedGlassNave: SceneDef = {
     sun.position.set(0, 14, -19)
     sun.target.position.set(0, 0, -2.9)
     k.root.add(sun, sun.target)
-    // It throws no shadows: the toolkit's toon shader has room for one light that does, and that is the lamp.
-    // The picture is black where the dealer and the cards are, so nothing there needs shielding from it.
+    // It has no shadow map. The picture is black where the dealer and the cards are, and the choir stalls are
+    // blacked out of it below, which leaves both them and the floor behind them in shadow.
     const eye = new THREE.PerspectiveCamera((sun.angle * 360) / PI, 1, 1, 40)
     eye.position.copy(sun.position)
     eye.lookAt(sun.target.position)
@@ -391,6 +412,19 @@ export const stainedGlassNave: SceneDef = {
         return [((p.x + 1) / 2) * SIZE, ((1 - p.y) / 2) * SIZE]
       }
       for (const glass of far) paintGlass(c, glass, to, 4)
+      const block = (xs: P, top: number, zs: P) => {
+        const corners = xs.flatMap(x => [0, top].flatMap(y => zs.map(z => new THREE.Vector3(x, y, z).project(eye))))
+        const at = corners.map(p => new THREE.Vector2(((p.x + 1) / 2) * SIZE, ((1 - p.y) / 2) * SIZE))
+        c.beginPath()
+        for (const p of hull(at)) c.lineTo(p.x, p.y)
+        c.fill()
+      }
+      c.fillStyle = '#000000'
+      for (const s of [-1, 1]) {
+        block([s * 2.66, s * 3.12], 0.95, [-6.17, -2.6])
+        block([s * 3.1, s * 3.86], 1.42, [-6.17, -2.6])
+        for (const z of [-6.09, -2.71]) block([s * 3.56, s * 3.74], 1.6, [z - 0.09, z + 0.09])
+      }
     })
 
     // The beams: each window's outline drawn out along the light, fading as it goes.
@@ -628,6 +662,25 @@ export const stainedGlassNave: SceneDef = {
       k.cyl(0.6, 0.6, 0.07, GOLD, 5.75, 1.08, -1.3, {seg: 8, line: 0.7, cast: false})
       k.cyl(0.5, 0.5, 0.012, '#2c66b8', 5.75, 1.125, -1.3, {seg: 8, ...plain})
 
+      // Beyond it: a banner of the sun on the wall, over a bench with a candle beside it.
+      const nook = new THREE.Group()
+      nook.position.set(AISLE - 0.03, 0, 0.18)
+      nook.rotation.y = -PI / 2
+      k.root.add(nook)
+      const by = {parent: nook}
+      const cloth = (points: P[], c: Col, z: number, depth: number, o: Opt = {}) => k.add(slab(points, depth), c, 0, 0, z, {...by, ...plain, ...o})
+      cloth([[-0.38, 1.2], [0, 0.96], [0.38, 1.2], [0.38, 2.86], [-0.38, 2.86]], GOLD, 0.05, 0.02, {outline: true, line: 0.7})
+      cloth([[-0.33, 1.23], [0, 1.03], [0.33, 1.23], [0.33, 2.82], [-0.33, 2.82]], '#7a2440', 0.071, 0.004)
+      cloth(ring(0, 1.98, 0.28, 28), GOLD, 0.076, 0.004)
+      cloth(ring(0, 1.98, 0.25, 28), '#2a2a72', 0.081, 0.004)
+      emblems.sun(0, 1.98, 0.21).forEach(({points, color}, i) => cloth(points, color, 0.086 + (i === 8 ? 0.004 : 0), 0.004))
+      for (const y of [1.52, 2.44]) cloth([[-0.33, y - 0.015], [0.33, y - 0.015], [0.33, y + 0.015], [-0.33, y + 0.015]], GOLD, 0.076, 0.004)
+      k.limb([-0.46, 2.9, 0.08], [0.46, 2.9, 0.08], 0.022, GOLD, {...by, ...still, line: 0.6})
+      for (const x of [-0.48, 0.48]) k.ball(0.045, GOLD, x, 2.9, 0.08, {...by, ...still, line: 0.6})
+      k.ball(0.04, GOLD, 0, 0.93, 0.06, {...by, ...still, line: 0.6})
+      k.rbox(1.3, 0.08, 0.42, '#7a4a30', 0.1, 0.5, 0.3, {...by, line: 0.8})
+      for (const x of [-0.42, 0.62]) k.add(slab([[-0.16, 0.014], [0.16, 0.014], [0.11, 0.24], [0.16, 0.46], [-0.16, 0.46], [-0.11, 0.24]], 0.07), OAK, x - 0.035, 0, 0.3, {...by, ry: PI / 2, line: 0.8})
+
       // --- Lamps hung in the arches ---
       for (const s of [-1, 1]) {
         const [x, y, z] = [s * NAVE, 2.62, -3.55]
@@ -648,19 +701,20 @@ export const stainedGlassNave: SceneDef = {
         wicks.push(candlestick(k, s * 2.35, -3.1, 1.05, 0.26))
         wicks.push(candlestick(k, s * 2.05, -6.3, 1.2, 0.3))
       }
+      wicks.push(candlestick(k, AISLE - 0.5, -0.66, 1.05, 0.3))
     })
 
     // Flames stay out of the batch, because they never keep still.
     const flames = wicks.map(([x, y, z], i) => {
       const flame = k.add(new THREE.SphereGeometry(0.03, 10, 8).scale(1, 2.1, 1), k.glow('#ffc060', 3), x, y + 0.035, z, plain)
-      return {flame, lamp: i % 3 === 0 ? k.point('#ffb050', 1.5, x, y + 0.1, z, 4) : null}
+      return {flame, lamp: i % 3 === 0 ? k.point('#ffb050', 2.5, x, y + 0.1, z, 1.5, {step: true}) : null}
     })
     k.tick(time => {
       flames.forEach(({flame, lamp}, i) => {
         const beat = Math.sin(time * 9 + i * 2.1) * 0.5 + Math.sin(time * 14.3 + i * 4.7) * 0.5
         flame.scale.set(1 - beat * 0.08, 1 + beat * 0.16, 1)
         flame.rotation.z = Math.sin(time * 3.1 + i) * 0.1
-        if (lamp) lamp.intensity = 1.5 + beat * 0.18
+        if (lamp) lamp.intensity = 2.5 + beat * 0.2
       })
     })
     // Colour from the glass catches the dealer's sleeves and hood from behind, warm on one side, cool on the other.
@@ -687,82 +741,156 @@ const dressTable = (k: Kit) => {
   k.batch(() => {
     k.cyl(0.74, 0.76, 0.06, PALE, 0, 0.04, -0.35, {parent, seg: 8, ry: PI / 8})
     k.cyl(0.61, 0.63, 0.07, '#6f6994', 0, 0.1, -0.35, {parent, seg: 8, ry: PI / 8})
-    // The front is a curve of 1.45 m round (0, -0.9). The table sets a block on it every 0.36 m, so a pair of
-    // little windows fills each space between two blocks.
-    for (let i = 0; i < 25; i++) {
-      const a = (0.18 + Math.floor(i / 2) * 0.36 + (i % 2 ? 0.066 : -0.066)) / 1.45
+    // A stone frieze hangs over the plain front, deep enough for whole windows below the rail.
+    const edge = edgeOf(k.def.table.shape)
+    const [face, foot] = [-0.006, 0.555]
+    k.add(sweep(edge, [[-0.06, foot], [face, foot], [face, 0.765]], {hard: true}), '#6f6994', 0, 0, 0, {parent, line: 0.6})
+    // An underside, or the lamp would shine through between the frieze and the table.
+    k.add(sheet(edge, -0.03, foot, true), '#6f6994', 0, 0, 0, {parent, outline: false})
+    k.add(sweep(edge, [[-0.05, foot - 0.022], [0.01, foot - 0.022], [0.01, foot + 0.004], [-0.05, foot + 0.004]], {closed: true, hard: true}), GOLD, 0, 0, 0, {...o, line: 0.6})
+    // Its front is a curve of 1.45 m round (0, -0.9). Each window is a flat stack: a dark line, a gold frame,
+    // another dark line, and the glass. The lines are drawn as plates, so they are the same weight all round.
+    const ink = k.glow(k.ink.color.getStyle(), 1)
+    // One dark line where the rail meets the frieze. The rail's own outline is mostly buried there.
+    k.add(sweep(edge, [[face + 0.002, 0.7465], [face + 0.002, 0.78]]), ink, 0, 0, 0, {...o, outline: false})
+    const pointed = (grow: number) => lancet(0, 0.092 + grow * 2, 0.6 - grow, 0.648, 0.062 + grow * 1.3)
+    const COUNT = 29
+    for (let i = 0; i < COUNT; i++) {
+      const a = PI * (0.5 + (i - (COUNT - 1) / 2) / COUNT)
       const [nx, nz] = [Math.cos(a), Math.sin(a)]
-      const at = (r: number): P => [nx * r, nz * r - 0.9]
-      const ry = PI / 2 - a
-      const [px, pz] = at(1.426)
-      const [x, z] = at(1.405)
       const hue = hues[(i * 2) % 5]
-      k.add(new THREE.ShapeGeometry(flat(lancet(0, 0.088, 0.65, 0.684, 0.044))), k.mat(hue, {emissive: hue, power: 0.35}), px, 0, pz, {...o, ry, outline: false})
-      k.add(slab(lancet(0, 0.116, 0.638, 0.684, 0.058), 0.03, [lancet(0, 0.088, 0.65, 0.684, 0.044)]), GOLD, x, 0, z, {...o, ry, line: 0.3})
+      const plate = (points: P[], c: Col | THREE.Material, out: number) =>
+        k.add(new THREE.ShapeGeometry(flat(points)), c, nx * (1.45 + face + out), 0, nz * (1.45 + face + out) - 0.9, {...o, ry: PI / 2 - a, outline: false})
+      plate(pointed(0.018), ink, 0.002)
+      plate(pointed(0.013), GOLD, 0.0035)
+      plate(pointed(0.004), ink, 0.005)
+      plate(pointed(0), k.mat(hue, {emissive: hue, power: 0.35}), 0.0065)
     }
     // A votive light by the shoe.
     k.cyl(0.036, 0.03, 0.07, k.glow('#e2242c', 1.25), 0.7, 0.838, 0.0, {...o, outline: false, seg: 16})
+    k.foot(0.05, 0.7, 0.8, 0, {parent, line: 0.4})
     k.cyl(0.046, 0.05, 0.012, GOLD, 0.7, 0.809, 0, {...o, line: 0.4})
     k.add(new THREE.TorusGeometry(0.037, 0.005, 8, 20), GOLD, 0.7, 0.874, 0, {...o, rx: PI / 2, line: 0.3})
     k.cone(0.011, 0.042, k.glow('#ffd890', 2.6), 0.7, 0.89, 0, {...o, outline: false, seg: 8})
   }, parent)
 }
 
-/** Vestments over the robe: a stole, a jewelled clasp, an embroidered hem on the hood's cape, and a circlet. */
+/** A point on the front of the beard: `u` runs across it from -1 to 1, `v` down it from 0 to 1. */
+const beardAt = (u: number, v: number): Vec => {
+  const out = Math.abs(u)
+  // Five locks, each bulging a little and ending in a point of its own.
+  const lock = Math.abs((((u + 1) * 2.5) % 1) * 2 - 1)
+  const top = -0.132 + out ** 2 * 0.122
+  const tip = -0.247 + out ** 2 * 0.085 + lock ** 1.5 * 0.018 * (1 - out ** 6)
+  const y = top + (tip - top) * v
+  const x = u * (0.148 - 0.052 * v ** 2)
+  return [x, y, faceOf()(x, Math.max(y, -0.13)) * (1 - 0.1 * v) + 0.014 + 0.012 * Math.sin(v * PI * 0.7) + 0.012 * Math.sqrt(1 - lock * lock) * Math.min(1, v * 3)]
+}
+
+/** The beard as one closed shape, so that its outline runs round the whole of it and nowhere else. */
+const beard = () => {
+  const [across, down] = [50, 12]
+  const positions: number[] = []
+  const index: number[] = []
+  for (const back of [0, 1]) {
+    for (let j = 0; j <= down; j++) {
+      for (let i = 0; i <= across; i++) {
+        const [x, y, z] = beardAt((i / across) * 2 - 1, j / down)
+        positions.push(x, y, z - back * 0.03)
+      }
+    }
+  }
+  const row = across + 1
+  const half = row * (down + 1)
+  const quad = (a: number, b: number, c: number, d: number) => index.push(a, b, c, a, c, d)
+  for (let j = 0; j < down; j++) {
+    for (let i = 0; i < across; i++) {
+      const a = j * row + i
+      quad(a, a + row, a + row + 1, a + 1)
+      quad(half + a, half + a + 1, half + a + row + 1, half + a + row)
+    }
+    const [left, right] = [j * row, j * row + across]
+    quad(left, half + left, half + left + row, left + row)
+    quad(right, right + row, half + right + row, half + right)
+  }
+  for (let i = 0; i < across; i++) {
+    const low = down * row + i
+    quad(i, i + 1, half + i + 1, half + i)
+    quad(low, half + low, half + low + 1, low + 1)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(index)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** Vestments over the robe: a stole, a jewelled clasp, gold round the sleeves, a beard, and a ruby on the hood. */
 const dressDealer = (k: Kit) => {
   const {body, head, arms} = k.dealer!
   const chest: Ring[] = [[0.4, 0.2, 0.135], [0.75, 0.188, 0.126], [0.95, 0.212, 0.148], [1.15, 0.24, 0.156, 0.006], [1.22, 0.268, 0.17], [1.33, 0.25, 0.165], [1.42, 0.165, 0.14]]
   const front = frontOf(chest, 2.4)
   k.batch(() => {
     const o = {parent: body, cast: false, line: 0.4}
-    const lay = (hems: Hem[], c: Col, lift: number, line = 0.4) => k.add(drape(front, hems, lift, 0.008), c, 0, 0, 0, {...o, line})
+    const lay = (hems: Hem[], c: Col, lift: number, line = 0.4, over = front) => k.add(drape(over, hems, lift, 0.008), c, 0, 0, 0, {...o, line})
+    // The stole lies over the hem of the cape and hangs from there, coming back to the body further down.
+    const hanging = (x: number, y: number) =>
+      Math.max(front(x, y), 0.178 * (1 - (Math.abs(x) / 0.438) ** 2.5) ** 0.4 - Math.max(0, 1.215 - y, y - 1.3) * 0.35)
     for (const s of [-1, 1]) {
       const band = (hems: Hem[]): Hem[] => (s > 0 ? hems : hems.map(([y, l, r]) => [y, -r, -l]))
-      lay(band([[0.8, 0.075, 0.15], [1.1, 0.075, 0.145], [1.3, 0.07, 0.14], [1.4, 0.05, 0.11]]), '#6a2a9c', 0.026, 0.55)
+      lay(band([[0.8, 0.075, 0.15], [1.1, 0.075, 0.145], [1.3, 0.07, 0.14], [1.4, 0.05, 0.11]]), '#6a2a9c', 0.026, 0.55, hanging)
       for (const [y, c] of [[0.93, '#e09a20'], [1.05, '#c4202e'], [1.17, '#1c9c54'], [1.29, '#2c66dc']] as const) {
         // A diamond of coloured glass in a gold setting.
-        lay(band([[y - 0.04, 0.108, 0.112], [y, 0.082, 0.138], [y + 0.04, 0.108, 0.112]]), GOLD, 0.031, 0.25)
-        lay(band([[y - 0.024, 0.109, 0.111], [y, 0.094, 0.126], [y + 0.024, 0.109, 0.111]]), c, 0.034, 0)
+        lay(band([[y - 0.04, 0.108, 0.112], [y, 0.082, 0.138], [y + 0.04, 0.108, 0.112]]), GOLD, 0.031, 0.25, hanging)
+        lay(band([[y - 0.024, 0.109, 0.111], [y, 0.094, 0.126], [y + 0.024, 0.109, 0.111]]), c, 0.034, 0, hanging)
       }
-      lay(band([[0.8, 0.073, 0.152], [0.825, 0.073, 0.152]]), GOLD, 0.031, 0.3)
+      lay(band([[0.8, 0.073, 0.152], [0.825, 0.073, 0.152]]), GOLD, 0.031, 0.3, hanging)
     }
     // A brocade panel between the bands, with small gold lozenges.
-    lay([[0.95, -0.079, 0.079], [1.1, -0.08, 0.08], [1.21, -0.078, 0.078]], '#d9c491', 0.023)
-    for (let i = 0; i < 6; i++) lay([[0.968 + i * 0.042, -0.002, 0.002], [0.984 + i * 0.042, -0.014, 0.014], [1 + i * 0.042, -0.002, 0.002]], i % 2 ? '#6a2a9c' : '#a8702a', 0.026, 0)
+    // Its top sinks a little and stops right under the hem of the cape.
+    const tucked = (x: number, y: number) => front(x, y) - 0.003 * Math.min(1, Math.max(0, (y - 1.2) / 0.04))
+    k.add(drape(tucked, [[0.95, -0.074, 0.074], [1.243, -0.074, 0.074]], 0.031, 0.005), '#d9c491', 0, 0, 0, o)
+    for (let i = 0; i < 6; i++) lay([[0.968 + i * 0.042, -0.002, 0.002], [0.984 + i * 0.042, -0.014, 0.014], [1 + i * 0.042, -0.002, 0.002]], i % 2 ? '#6a2a9c' : '#a8702a', 0.035, 0)
     // The clasp, a little rose window.
-    const [y, z] = [1.365, front(0, 1.365) + 0.03]
+    const [y, z] = [1.352, front(0, 1.352) + 0.03]
     k.cyl(0.048, 0.048, 0.016, GOLD, 0, y, z, {...o, rx: PI / 2, seg: 24})
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * PI * 2
       k.ball(0.0125, [RUBY[1], AMBER[3], BLUE[1]][i % 3], Math.cos(a) * 0.031, y + Math.sin(a) * 0.031, z + 0.008, {...o, line: 0.2})
     }
     k.ball(0.015, '#f6eeda', 0, y, z + 0.01, {...o, line: 0.2})
+    // The gold hem of the cape, a little deeper than the one it covers, with a drawn line along its top.
+    // Both droop at the sides as the cape does.
+    const hem = (rings: Ring[]) => {
+      const geometry = loft(rings, {power: 2.5, seg: 40, open: true})
+      const {position} = geometry.attributes
+      for (let i = 0; i < position.count; i++) {
+        const y = position.getY(i)
+        position.setY(i, y - 0.055 * Math.min(1, Math.abs(position.getX(i)) / 0.37) ** 2 * Math.min(1, (1.42 - y) / 0.16))
+      }
+      geometry.computeVertexNormals()
+      return geometry
+    }
+    k.add(hem([[1.244, 0.438, 0.191], [1.28, 0.418, 0.188]]), GOLD, 0, 0, 0, {...o, line: 0.5})
+    k.add(hem([[1.279, 0.42, 0.19], [1.286, 0.416, 0.1885]]), k.glow(k.ink.color.getStyle(), 1), 0, 0, 0, {...o, outline: false})
   }, body)
   k.batch(() => {
-    // The robe's sleeves end in a deep lined cuff with a gold edge, so the hands come out of the dark.
-    const o = {parent: arms, cast: false, line: 0.4}
+    // A gold edge round the opening of each sleeve.
     for (const s of [-1, 1]) {
-      const cuff = k.cyl(0.084, 0.078, 0.05, '#3c1660', s * 0.44, 0.896, 0.757, {...o, seg: 22})
-      cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -0.12, 1).normalize())
-      const edge = k.add(new THREE.TorusGeometry(0.082, 0.007, 8, 26), GOLD, s * 0.44, 0.893, 0.782, {...o, rx: 0.12})
+      const edge = k.add(new THREE.TorusGeometry(0.085, 0.0065, 8, 32), GOLD, s * 0.442, 0.9, 0.713, {parent: arms, cast: false, line: 0.4, rx: 0.2})
       edge.receiveShadow = false
     }
   }, arms)
   k.batch(() => {
     const o = {parent: head, cast: false, line: 0.4}
-    // A long beard in heavy locks, the outer ones laid first.
-    for (const x of [-0.125, 0.125, -0.092, 0.092, -0.05, 0.05, 0]) {
-      const out = Math.abs(x)
-      const top = -0.135 + out * 0.85
-      const z = 0.115 - out * out * 3.2
-      k.add(tube([[x, top, z], [x * 0.86, top - 0.075, z + 0.022], [x * 0.42, -0.262 + out * 0.42, 0.128]], [0.021, 0.031, 0.007], 10, 4), '#a19cab', 0, 0, 0, o)
+    // One long beard in five locks: a single body with one outline, and a drawn strand between the locks.
+    const hair = '#a19cab'
+    k.add(beard(), hair, 0, 0, 0, {...o, line: 0.6})
+    for (const u of [-0.6, -0.2, 0.2, 0.6]) {
+      const strand = [0.3, 0.6, 0.86].map(v => beardAt(u, v)).map(([x, y, z]): Vec => [x, y, z + 0.0015])
+      k.add(tube(strand, [0.0012, 0.0032, 0.0024], 6, 6), contrast(hair, 0.55), 0, 0, 0, {...o, outline: false})
     }
-    // Gold braid round the opening of the hood, with one ruby at the brow.
-    const lip = Array.from({length: 25}, (_, i) => {
-      const a = PI * (-0.2 + (i / 24) * 1.4)
-      return new THREE.Vector3(Math.cos(a) * 0.178, 0.006 + Math.sin(a) * 0.206, 0.096 + Math.max(0, Math.sin(a)) * 0.03)
-    })
-    k.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lip), 48, 0.007, 8), GOLD, 0, 0, 0, {...o, line: 0.3})
+    // One ruby at the brow of the hood.
     k.ball(0.024, GOLD, 0, 0.215, 0.125, o)
     k.ball(0.016, RUBY[1], 0, 0.217, 0.142, {...o, line: 0.25})
   }, head)

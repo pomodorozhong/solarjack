@@ -1,5 +1,7 @@
 import * as THREE from 'three'
-import type {Col, Kit, SceneDef, Vec} from '../kit.ts'
+import type {Col, Kit, Opt, SceneDef, Vec} from '../kit.ts'
+import {chestOf} from '../dealer.ts'
+import {celShade} from '../shading.ts'
 import {contrast, loft, tube} from '../shapes.ts'
 import {PI, base, ground} from './props.ts'
 
@@ -43,6 +45,29 @@ const cut = (outline: [number, number][]): Vec[] =>
 const LEAF = cut(LOBES)
 const SPRIG = cut(OVAL)
 
+/** The outline of a leaf moved outwards by the same amount all the way round. The limit keeps sharp tips from growing spikes. */
+const widen = (outline: [number, number][], by: number) =>
+  outline.map(([x, y], i): [number, number] => {
+    const [ax, ay] = outline[(i + outline.length - 1) % outline.length]
+    const [bx, by2] = outline[(i + 1) % outline.length]
+    const before = new THREE.Vector2(y - ay, ax - x).normalize()
+    const after = new THREE.Vector2(by2 - y, x - bx).normalize()
+    const push = before.clone().add(after).normalize()
+    push.multiplyScalar(by / Math.max(0.45, push.dot(before)))
+    return [x + push.x, y + push.y]
+  })
+
+/**
+ * The ink of a leaf: a flat dark leaf just behind it, `by` wider all round. It shows to whoever
+ * sees the leaf's upper side, or its underside with `under`. The usual shell needs a solid
+ * with some thickness. On a leaf as thin as paper it slides off to one side and comes out as black thorns.
+ */
+const backing = (outline: [number, number][], by: number, under = false): Vec[] => {
+  const rim = widen(outline, by).map(([x, y]): Vec => [x, (under ? 0.025 : -0.025) - 0.13 * (x * x + y * y), -y])
+  const fan = rim.flatMap((a, i) => [[0, under ? 0.08 : -0.07, 0], a, rim[(i + 1) % rim.length]] as Vec[])
+  return under ? fan.reverse() : fan
+}
+
 const triangles = (points: number[]) => {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
@@ -51,6 +76,19 @@ const triangles = (points: number[]) => {
 }
 
 const leafShape = (size: number) => triangles(LEAF.flat().map(v => v * size))
+
+/** Flat ink, in the colour of every other line. */
+const inkOf = (k: Kit) => k.glow(k.def.outline[0], 1)
+
+/**
+ * One maple leaf with an even line round it, `line` metres wide. Turn the mesh it returns as you like.
+ * The ink is seen from the leaf's upper side, or from its underside with `under`.
+ */
+const inkedLeaf = (k: Kit, size: number, c: Col | THREE.Material, at: Vec, line: number, o: Opt = {}, under = false) => {
+  const leaf = k.add(leafShape(size), c, ...at, {cast: false, ...o, outline: false})
+  k.add(triangles(backing(LOBES, line / size, under).flat().map(v => v * size)), inkOf(k), 0, 0, 0, {parent: leaf, outline: false, cast: false})
+  return leaf
+}
 
 /** The same leaf on a canvas, with a stem. */
 const drawLeaf = (c: CanvasRenderingContext2D, x: number, y: number, size: number, turn: number) => {
@@ -71,9 +109,13 @@ const leafy = (k: Kit, c: Col, power = 0.2) => k.mat(c, {emissive: c, power})
  * A flattened tier of foliage. Each leaf takes its light from where it sits on the tier, not from the way
  * it hangs, so every leaf is one flat tone and the bands meet along leaf edges.
  */
-const tier = (k: Kit, c: Col, at: Vec, r: Vec, count: number, size: number, o: {cast?: boolean; line?: number; leaf?: Vec[]} = {}) => {
+const tier = (k: Kit, c: Col, at: Vec, r: Vec, count: number, size: number, o: {cast?: boolean; line?: number} = {}) => {
   const points: number[] = []
   const lit: number[] = []
+  const dark: number[] = []
+  const line = (o.line ?? 0.012) / size
+  // From below, or at the far edge of a tier, the player sees the undersides.
+  const behind = [...backing(LOBES, line), ...backing(LOBES, line, true)]
   const spread = new THREE.Vector3(...r)
   const core = new THREE.IcosahedronGeometry(1, 1).attributes.position
   const v = new THREE.Vector3()
@@ -97,16 +139,66 @@ const tier = (k: Kit, c: Col, at: Vec, r: Vec, count: number, size: number, o: {
     basis.setPosition(out.clone().multiply(spread).multiplyScalar(0.92))
     const s = size * (0.75 + k.rand() * 0.5)
     const light = out.clone().add(v.set(k.rand() - 0.5, k.rand() - 0.5, k.rand() - 0.5).multiplyScalar(0.5)).normalize()
-    for (const p of o.leaf ?? LEAF) {
+    for (const p of behind) dark.push(...v.set(...p).multiplyScalar(s).applyMatrix4(basis).toArray())
+    for (const p of LEAF) {
       points.push(...v.set(...p).multiplyScalar(s).applyMatrix4(basis).toArray())
       lit.push(...light.toArray())
     }
   }
   const geometry = triangles(points)
-  // The ink follows the true shape of the leaves, so make it before the light is smoothed over.
-  const ink = k.outline(geometry, o.line ?? 0.5)
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(lit, 3))
-  k.add(geometry, leafy(k, c), ...at, {outline: false, receive: false, cast: false}).add(ink)
+  k.add(geometry, leafy(k, c), ...at, {outline: false, receive: false, cast: false})
+  k.add(triangles(dark), inkOf(k), ...at, {outline: false, cast: false})
+}
+
+/**
+ * A clipped bush: a dark heart under leaves of two lighter greens, with one line round the whole of it.
+ * That line is the bush once more in ink, a little bigger, drawn before the bush and after everything else.
+ * It keeps no depth, so the bush always paints over it and only its edge is left to see.
+ */
+const bush = (k: Kit, x: number, z: number, r: number, c: Col) => {
+  const y = LOW + r * 0.42
+  const spread = new THREE.Vector3(r, r * 0.82, r * 0.95)
+  const ink = inkOf(k)
+  ink.side = THREE.DoubleSide
+  ink.depthWrite = false
+  const line = 0.013
+  const quiet = {outline: false, receive: false, cast: false}
+  const heart = k.add(new THREE.SphereGeometry(1, 28, 18), leafy(k, contrast(c, 0.42)), x, y, z, {...quiet, cast: true})
+  heart.scale.copy(spread).multiplyScalar(0.94)
+  heart.renderOrder = 2
+  const halo = k.add(new THREE.SphereGeometry(1, 40, 24), ink, x, y, z, quiet)
+  halo.scale.copy(spread).multiplyScalar(0.94).addScalar(line)
+  halo.renderOrder = 1
+  const size = 0.15
+  const wide = backing(OVAL, line / size)
+  const tones = [c, `#${new THREE.Color(c).lerp(new THREE.Color('#d8b45a'), 0.45).getHexString()}`].map(tone => ({tone, points: [] as number[], lit: [] as number[]}))
+  const dark: number[] = []
+  const basis = new THREE.Matrix4()
+  const v = new THREE.Vector3()
+  const count = Math.round(230 * r)
+  for (let i = 0; i < count; i++) {
+    const up = 1 - ((i + 0.5) / count) * 1.5
+    const a = i * 2.39996 + k.rand() * 0.5
+    const out = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - up * up), up, Math.sin(a) * Math.sqrt(1 - up * up))
+    const tip = out.clone().multiplyScalar(0.25).add(v.set((k.rand() - 0.5) * 1.1, -0.8, (k.rand() - 0.5) * 1.1)).normalize()
+    const face = out.clone().addScaledVector(tip, -out.dot(tip)).normalize()
+    basis.makeBasis(new THREE.Vector3().crossVectors(tip, face), face, tip.clone().negate())
+    basis.setPosition(out.clone().multiply(spread).multiplyScalar(0.97))
+    const s = size * (0.8 + k.rand() * 0.4)
+    const {points, lit} = tones[up + (k.rand() - 0.5) * 0.5 > 0.45 ? 1 : 0]
+    for (const p of SPRIG) {
+      points.push(...v.set(...p).multiplyScalar(s).applyMatrix4(basis).toArray())
+      lit.push(...out.toArray())
+    }
+    for (const p of wide) dark.push(...v.set(...p).multiplyScalar(s).applyMatrix4(basis).addScaledVector(out, line).toArray())
+  }
+  for (const {tone, points, lit} of tones) {
+    const geometry = triangles(points)
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(lit, 3))
+    k.add(geometry, leafy(k, tone), x, y, z, quiet).renderOrder = 2
+  }
+  k.add(triangles(dark), ink, x, y, z, quiet).renderOrder = 1
 }
 
 /** A maple: a bent trunk that forks, and wide tiers of leaves with sky between them. */
@@ -131,9 +223,12 @@ const litter = (k: Kit, count: number, place: () => [x: number, z: number, y?: n
   for (let i = 0; i < count; i++) {
     const [x, z, y = LOW] = place()
     const near = Math.hypot(x, z - 1.3) < 4.2
-    k.add(leafShape(size * (0.7 + k.rand() * 0.6)), leafy(k, FALLEN[Math.floor(k.rand() * FALLEN.length)], 0.12), x, y + 0.018 + k.rand() * 0.014, z, {
-      ry: k.rand() * 6.3, rx: (k.rand() - 0.5) * 0.25, cast: false, outline: near, line: 0.25,
-    })
+    const big = size * (0.7 + k.rand() * 0.6)
+    const c = leafy(k, FALLEN[Math.floor(k.rand() * FALLEN.length)], 0.12)
+    const at: Vec = [x, y + 0.026 + k.rand() * 0.014, z]
+    const turn = {ry: k.rand() * 6.3, rx: (k.rand() - 0.5) * 0.25, cast: false}
+    if (near) inkedLeaf(k, big, c, at, 0.0055, turn)
+    else k.add(leafShape(big), c, ...at, {...turn, outline: false})
   }
 }
 
@@ -173,11 +268,16 @@ const wall = (k: Kit, length: number, x: number, z: number, ry: number, o: {gate
     k.box(1.3, 0.84, 0.03, '#a8688a', at, 1.28, 0.005, {...quiet, outline: false})
     for (const y of [0.84, 1.72]) k.rbox(1.46, 0.09, 0.12, '#6b4048', at, y, 0.05, quiet)
     for (const s of [-0.69, 0.69]) k.rbox(0.09, 0.9, 0.12, '#6b4048', at + s, 1.28, 0.05, quiet)
-    for (let i = 0; i < 7; i++) {
-      for (const lean of [-1, 1]) {
-        const lx = -0.6 + i * 0.2
-        const room = Math.min(0.4, (0.64 - Math.abs(lx)) * 1.9 + 0.12)
-        k.box(0.028, room * 2, 0.03, '#7e4d50', at + lx, 1.28, 0.04 + lean * 0.004, {...quiet, line: 0.4, rz: lean * 0.42})
+    for (const lean of [-1, 1]) {
+      // Each lath runs from one side of the frame to another, whichever it meets first.
+      const steep = 0.5
+      for (let i = -4; i <= 4; i++) {
+        const middle = i * 0.2
+        const ends = [(-0.67 - middle) / steep, (0.67 - middle) / steep]
+        const [from, to] = [Math.max(-0.42, ends[0]), Math.min(0.42, ends[1])]
+        if (to - from < 0.1) continue
+        const y = (from + to) / 2
+        k.box(0.026, (to - from) * Math.hypot(1, steep), 0.02, '#7e4d50', at + lean * (middle + y * steep), 1.28 + y, 0.045 + lean * 0.011, {...quiet, line: 0.4, rz: -lean * Math.atan(steep)})
       }
     }
   }
@@ -197,7 +297,17 @@ const wall = (k: Kit, length: number, x: number, z: number, ry: number, o: {gate
   for (const s of [-1, 1]) k.ball(0.13, slate, (s * length) / 2, high + 0.38, -0.15, on)
 
   if (gate !== undefined) {
-    k.add(new THREE.TorusGeometry(GATE.r + 0.06, 0.12, 10, 56), '#a99aae', gate, GATE.y, 0.02, quiet).scale.z = 0.7
+    // A ring of cut stones, each with flat faces, so that each is one tone.
+    const stones = 26
+    // Ink behind the stones fills the joints.
+    k.add(new THREE.RingGeometry(GATE.r - 0.045, GATE.r + 0.165, 78), inkOf(k), gate, GATE.y, 0.05, {...quiet, outline: false})
+    for (let i = 0; i < stones; i++) {
+      const [a, b] = [((i + 0.03) / stones) * PI * 2, ((i + 0.97) / stones) * PI * 2]
+      const stone = new THREE.Shape()
+      stone.absarc(0, 0, GATE.r + 0.17, a, b, false)
+      stone.absarc(0, 0, GATE.r - 0.05, b, a, true)
+      k.add(new THREE.ExtrudeGeometry(stone, {depth: 0.12, bevelEnabled: false, curveSegments: 3}), ['#a99aae', '#b8a8b6', '#9c8ca4'][(i * 2) % 3], gate, GATE.y, -0.04, {...quiet, line: 0.5})
+    }
     k.add(new THREE.TorusGeometry(GATE.r + 0.2, 0.03, 8, 56), '#6b4048', gate, GATE.y, 0.03, {...quiet, line: 0.6})
     // A name board over the gate, with a leaf for its crest.
     k.rbox(0.95, 0.24, 0.07, '#7a2f2c', gate, high - 0.1, 0.12, {...quiet, line: 0.8})
@@ -376,16 +486,46 @@ const bench = (k: Kit) => {
     return [p.x - 4.7, p.z - 1.9]
   }
   const [bx, bz] = world(-1.25, 0.3)
-  tier(k, EMBER, [bx, LOW + 0.37, bz], [0.24, 0.1, 0.24], 26, 0.09, {line: 0.4})
+  tier(k, EMBER, [bx, LOW + 0.37, bz], [0.24, 0.1, 0.24], 26, 0.09, {line: 0.007})
   const [hx, hz] = world(0.9, 1.0)
-  tier(k, RED, [hx, LOW + 0.06, hz], [0.62, 0.24, 0.52], 64, 0.12, {line: 0.45})
-  tier(k, GOLD, [hx + 0.3, LOW + 0.05, hz + 0.16], [0.4, 0.17, 0.34], 40, 0.11, {line: 0.45})
+  tier(k, RED, [hx, LOW + 0.06, hz], [0.62, 0.24, 0.52], 64, 0.12, {line: 0.008})
+  tier(k, GOLD, [hx + 0.3, LOW + 0.05, hz + 0.16], [0.4, 0.17, 0.34], 40, 0.11, {line: 0.008})
+}
+
+/**
+ * A paving material whose shadows have smooth edges. The sun is so low that one cell of the shadow map is
+ * drawn out to 2 cm on the ground, and right in front of the seat the usual edge shows every step. So where
+ * an edge falls, look at a wider patch of the map, which rounds the steps off. The rest costs nothing extra.
+ */
+const paving = (k: Kit, c: Col): THREE.Material => {
+  const {gradientMap} = k.mat(c)
+  const material = new THREE.MeshToonMaterial({color: c, gradientMap})
+  material.onBeforeCompile = shader => {
+    celShade(shader)
+    const cutoff = 'float edge = clamp( fwidth( shadow ), 0.02, 0.5 );'
+    const parts = shader.fragmentShader.split(cutoff)
+    if (parts.length !== 2) throw new Error('the shadow edge in shading.ts has moved')
+    shader.fragmentShader = parts.join(`if ( shadow > 0.0 && shadow < 1.0 ) {
+			vec2 at = shadowCoord.xy * shadowMapSize - 0.5;
+			vec2 cell = floor( at );
+			float open = 0.0;
+			float all = 0.0;
+			for ( int x = -2; x <= 3; x ++ ) for ( int y = -2; y <= 3; y ++ ) {
+				vec2 near = max( vec2( 0.0 ), 1.0 - abs( cell + vec2( x, y ) - at ) / 3.0 );
+				open += near.x * near.y * texture2DCompare( shadowMap, ( cell + vec2( x, y ) + 0.5 ) / shadowMapSize, shadowCoord.z );
+				all += near.x * near.y;
+			}
+			shadow = open / all;
+		}
+		${cutoff}`)
+  }
+  return material
 }
 
 /** The terrace: rings of cut stone round one great slab under the table, with the raked gravel following its curve. */
 const terrace = (k: Kit) => {
   const [cx, cz] = [0, -0.4]
-  const tones = ['#a08f98', '#91818f', '#ae9c9f']
+  const tones = ['#a08f98', '#91818f', '#ae9c9f'].map(c => paving(k, c))
   const flat = {rx: -PI / 2, cast: false}
   k.add(new THREE.CylinderGeometry(3.3, 3.3, 0.05, 72), '#5c4a58', cx, LOW + 0.015, cz, {cast: false})
   k.cyl(0.92, 0.92, 0.05, tones[2], cx, -0.025, cz, {seg: 48, line: 0.6, cast: false})
@@ -401,9 +541,10 @@ const terrace = (k: Kit) => {
     }
     r += wide
   }
+  const sand = paving(k, '#a5806f')
   for (let i = 0; i < 8; i++) {
     const at = 3.62 + i * 0.42
-    k.add(new THREE.RingGeometry(at, at + 0.09, 90), '#a5806f', cx, LOW + 0.004, cz, {...flat, outline: false})
+    k.add(new THREE.RingGeometry(at, at + 0.09, 90), sand, cx, LOW + 0.004, cz, {...flat, outline: false})
   }
 }
 
@@ -452,6 +593,34 @@ const beyond = (k: Kit) => {
   k.cone(0.16, 1.5, shade, px, 7.8, pz, flat)
 }
 
+/** The country outside the gate: dry grass, a lane winding off, and woods along the skyline. */
+const country = (k: Kit) => {
+  const flat = {outline: false, cast: false}
+  const field = (points: [number, number][], c: Col, up: number) =>
+    k.add(new THREE.ShapeGeometry(new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(x, -z)))), c, 0, LOW + up, 0, {...flat, receive: false, rx: -PI / 2})
+  field([[-34, -8.4], [4, -8.4], [4, -40], [-34, -40]], '#a88a50', 0.004)
+  // Mown strips further out, each with its own bent edge.
+  field([[-34, -17.5], [-15, -16.4], [-9.5, -17.4], [-6, -16.6], [4, -17.6], [4, -40], [-34, -40]], '#94743f', 0.008)
+  field([[-34, -23], [-14, -22], [-10, -23.5], [-6.5, -22.5], [4, -24], [4, -40], [-34, -40]], '#a87a52', 0.012)
+  const lane = new THREE.CatmullRomCurve3([[-3.25, -8.2], [-3.0, -10], [-4.0, -12], [-6.0, -14.2], [-6.4, -17], [-7.6, -20], [-10.5, -25], [-10.8, -32]].map(([x, z]) => new THREE.Vector3(x, 0, z))).getPoints(48)
+  const side = (s: number) => lane.map((p, i): [number, number] => {
+    const along = lane[Math.min(48, i + 1)].clone().sub(lane[Math.max(0, i - 1)]).normalize()
+    const half = 0.62 + Math.sin(i * 0.8) * 0.06
+    return [p.x - along.z * half * s, p.z + along.x * half * s]
+  })
+  field([...side(1), ...side(-1).reverse()], '#d9b89a', 0.02)
+  for (const [x, z, r] of [[-5.0, -10.6, 0.26], [-5.4, -11, 0.16], [-7.6, -15.4, 0.34], [-5.0, -18.6, 0.3]]) boulder(k, x, z, r)
+  // Woods: round crowns of every size, in three depths, so the skyline is never a straight line.
+  for (const [count, d, c, low, high] of [[15, 33, '#a0608a', 1.6, 3.2], [13, 28, '#7a4468', 0.7, 1.6], [11, 24, '#b06a48', 0.3, 0.9]] as const) {
+    const tone = k.glow(c, 1)
+    for (let i = 0; i < count; i++) {
+      const turn = -0.72 + (i / (count - 1)) * 0.72
+      const r = low + k.rand() * (high - low) * (i % 2 ? 1 : 0.35)
+      k.add(new THREE.IcosahedronGeometry(1, 2), tone, Math.sin(turn) * d, LOW + r * 0.55, 1.3 - Math.cos(turn) * d, flat).scale.set(r * 1.15, r, r)
+    }
+  }
+}
+
 /** Geese going south, a long way off. */
 const geese = (k: Kit) => {
   const flock = new THREE.Group()
@@ -482,7 +651,7 @@ const bough = (k: Kit) => {
     k.add(tube([[3.8, 1.5, -0.08], [4.1, 2.4, 0.3], [4.5, 3.2, 0.2]], [0.14, 0.1, 0.05], 9, 5), bark, 0, 0, 0)
     for (let i = 0; i < 5; i++) k.add(tube([[4, 0.12, 0.1], [4 + Math.cos(i * 1.26) * 0.34, LOW + 0.05, 0.1 + Math.sin(i * 1.26) * 0.34], [4 + Math.cos(i * 1.26) * 0.62, LOW - 0.02, 0.1 + Math.sin(i * 1.26) * 0.62]], [0.14, 0.1, 0.03], 8, 3), bark, 0, 0, 0, {cast: false})
     for (const [x, y, z, r, c] of [[3.3, 3.05, -0.7, 0.95, RED], [4.5, 3.4, 0.3, 1.1, EMBER], [2.3, 3.0, -1.4, 0.8, WINE], [4.2, 2.95, -1.4, 0.8, RED], [3.6, 3.7, -0.4, 0.8, GOLD]] as const) {
-      tier(k, c, [x, y, z], [r, 0.3, r * 0.85], 120, 0.19)
+      tier(k, c, [x, y, z], [r, 0.3, r * 0.85], 120, 0.19, {line: 0.009})
     }
     // Sprays of single leaves hang into the view, thin enough to see the sky through.
     const spray = (from: Vec, to: Vec, count: number, colors: Col[], size: number) => {
@@ -492,7 +661,7 @@ const bough = (k: Kit) => {
       for (let i = 0; i < count; i++) {
         const p = curve.getPoint(0.18 + (i / (count - 1)) * 0.82)
         const side = i % 2 ? 1 : -1
-        const leaf = k.add(leafShape(size * (0.8 + k.rand() * 0.45)), leafy(k, colors[i % colors.length], 0.3), p.x + side * size * 0.55, p.y - size * 0.7, p.z + (k.rand() - 0.5) * 0.05, {line: 0.3, cast: false, receive: false})
+        const leaf = inkedLeaf(k, size * (0.8 + k.rand() * 0.45), leafy(k, colors[i % colors.length], 0.3), [p.x + side * size * 0.55, p.y - size * 0.7, p.z + (k.rand() - 0.5) * 0.05], 0.005, {receive: false}, true)
         // Hanging, face to the player, tip down and outwards.
         leaf.rotation.set(PI / 2 - 0.25 + (k.rand() - 0.5) * 0.7, (k.rand() - 0.5) * 0.5, PI + side * (0.45 + k.rand() * 0.4), 'XYZ')
       }
@@ -562,8 +731,12 @@ const falling = (k: Kit, count: number) => {
 /** The dealer wears a fox's mask for the season, ears through the brim, with the garden's leaves on hat and robe. */
 const foxDealer = (k: Kit) => {
   const {head, body} = k.dealer!
-  const leaf = (parent: THREE.Object3D, size: number, c: Col, at: Vec, turn: Vec) => {
-    k.add(leafShape(size), leafy(k, c, 0.15), ...at, {parent, line: 0.2, cast: false}).rotation.set(...turn, 'YXZ')
+  /** A leaf lying flat on whatever faces the way `out` points, its tip turned by `turn` from straight up. */
+  const leaf = (parent: THREE.Object3D, size: number, c: Col, at: Vec, out: THREE.Vector3, turn: number) => {
+    const mesh = inkedLeaf(k, size, leafy(k, c, 0.15), at, 0.003, {parent})
+    const up = new THREE.Vector3(0, 1, 0).addScaledVector(out, -out.y).normalize().applyAxisAngle(out, turn)
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, out), out, up.clone().negate()))
+    mesh.scale.y = 0.4
   }
   k.batch(() => {
     const o = {parent: head, line: 0.5, cast: false}
@@ -587,13 +760,19 @@ const foxDealer = (k: Kit) => {
       for (let i = 0; i < 3; i++) k.ball(0.0042, RED, s * (0.034 + (i % 2) * 0.01), -0.062 - i * 0.01, 0.212 - (i % 2) * 0.005, flat)
     }
     // A sprig that caught on the hat.
-    leaf(head, 0.066, RED, [-0.2, 0.158, 0.13], [0.62, -0.9, 0.3])
-    leaf(head, 0.05, GOLD, [-0.255, 0.128, 0.1], [0.62, -1.4, -0.4])
-    leaf(head, 0.044, EMBER, [0.215, 0.14, 0.155], [0.62, 0.9, 1.2])
+    // `a` is how far round the brim from the front, `r` how far out.
+    for (const [a, r, size, c, turn] of [[-0.5, 0.3, 0.054, RED, 0.5], [-0.9, 0.305, 0.044, GOLD, -0.7], [0.66, 0.3, 0.046, EMBER, -0.9]] as const) {
+      const y = 0.13 - (r - 0.245) * 0.479
+      leaf(head, size, c, [Math.sin(a) * r, y + 0.009, Math.cos(a) * r], new THREE.Vector3(Math.sin(a) * 0.43, 0.9, Math.cos(a) * 0.43).normalize(), turn)
+    }
   }, head)
   k.batch(() => {
     // Leaves stitched across the robe, a cord, and a carved leaf hanging from the sash.
-    for (const [x, y, size, c, turn] of [[-0.155, 1.235, 0.04, GOLD, 0.5], [-0.12, 1.12, 0.03, EMBER, -0.7], [0.12, 1.12, 0.034, GOLD, 1.2]] as const) leaf(body, size, c, [x, y, 0.178 - x * x * 0.9], [PI / 2, x * 1.4, turn])
+    const front = chestOf(k.def.dealer)
+    for (const [x, y, size, c, turn] of [[-0.15, 1.235, 0.038, GOLD, 0.5], [-0.12, 1.12, 0.03, EMBER, -0.7], [0.158, 1.105, 0.034, GOLD, -0.5]] as const) {
+      const slope = (dx: number, dy: number) => (front(x - dx, y - dy) - front(x + dx, y + dy)) / 0.02
+      leaf(body, size, c, [x, y, front(x, y) + 0.012], new THREE.Vector3(slope(0.01, 0), slope(0, 0.01), 1).normalize(), turn)
+    }
     const o = {parent: body, line: 0.35, cast: false}
     k.add(tube([[-0.1, 0.92, 0.14], [0, 0.905, 0.158], [0.1, 0.92, 0.14]], [0.007, 0.007, 0.007], 8), GOLD, 0, 0, 0, o)
     k.ball(0.016, GOLD, 0.02, 0.908, 0.162, o)
@@ -611,6 +790,7 @@ const tableTop = (k: Kit) => {
     pot.rotation.y = 0.5
     parent.add(pot)
     const p = {parent: pot, line: 0.5}
+    k.foot(0.092, 0, -0.003, 0, p)
     k.cyl(0.092, 0.092, 0.012, '#b0673c', 0, 0.006, 0, {...p, seg: 28})
     k.add(loft([[0.014, 0.045, 0.045], [0.03, 0.068, 0.068], [0.06, 0.08, 0.08], [0.09, 0.066, 0.066], [0.108, 0.038, 0.038]], {power: 2}), iron, 0, 0, 0, p)
     k.add(loft([[0.104, 0.042, 0.042], [0.114, 0.036, 0.036], [0.12, 0.012, 0.012]], {power: 2, seg: 20}), contrast(iron, 0.3), 0, 0, 0, {...p, line: 0.35, cast: false})
@@ -619,12 +799,13 @@ const tableTop = (k: Kit) => {
     k.add(new THREE.TorusGeometry(0.066, 0.006, 8, 24, PI), '#b0673c', 0, 0.1, 0, {...p, line: 0.4}).scale.y = 1.25
     for (const [x, z] of [[0.6, 0.06], [0.73, 0.11]]) {
       k.add(loft([[0.803, 0.017, 0.017], [0.812, 0.025, 0.025], [0.835, 0.033, 0.033], [0.852, 0.035, 0.035]], {power: 2, seg: 20}), '#e8d9c4', x, 0, z, o)
+      k.foot(0.018, x, 0.8, z, o)
       k.cyl(0.0295, 0.0295, 0.002, '#7d8c3e', x, 0.8528, z, {...o, outline: false, cast: false})
     }
     for (const [x, y, z, size, c, ry] of [
       [-0.42, 0.804, -0.02, 0.042, RED, 0.6], [0.5, 0.804, -0.13, 0.036, EMBER, 2.4], [-0.5, 0.804, 0.24, 0.04, GOLD, 4],
       [0.62, 0.835, 0.34, 0.052, RED, 1.2], [-0.84, 0.835, 0.12, 0.048, EMBER, 5.1], [0.98, 0.835, -0.08, 0.046, GOLD, 3.3],
-    ] as const) k.add(leafShape(size), leafy(k, c, 0.12), x, y + 0.004, z, {...o, ry, line: 0.22, cast: false})
+    ] as const) inkedLeaf(k, size, leafy(k, c, 0.12), [x, y + 0.01, z], 0.0032, {parent, ry})
   }, parent)
 }
 
@@ -690,7 +871,11 @@ export const autumnCourtyard: SceneDef = {
     c.stroke()
   },
   build: k => {
-    ground(k, '#b99a88', LOW)
+    // Turn the shadow map about the sun's line. Lined up with the horizon, its cells run almost along the
+    // edge of the table's shadow in front of the seat, and the edge comes out in long steps.
+    k.keyLight.shadow.camera.up.set(Math.cos(SUN.turn) * 0.7, 1, Math.sin(SUN.turn) * 0.7).normalize()
+
+    ground(k, paving(k, '#b99a88'), LOW)
     k.batch(() => {
       terrace(k)
       const {side, back, front} = WALL
@@ -699,7 +884,7 @@ export const autumnCourtyard: SceneDef = {
       const [left, right] = [GATE.x - 1.78, GATE.x + 1.78]
       wall(k, side + left, (left - side) / 2, back, 0)
       wall(k, right - left, GATE.x, back + 0.06, 0, {gate: 0, high: 2.95})
-      wall(k, side - right, (side + right) / 2, back, 0)
+      wall(k, side - right, (side + right) / 2, back, 0, {windows: [-1.21]})
       wall(k, deep, -side, (front + back) / 2, PI / 2, {windows: [2.2, -2.6]})
       wall(k, deep, side, (front + back) / 2, -PI / 2, {windows: [-2.6, 2.4]})
 
@@ -714,7 +899,7 @@ export const autumnCourtyard: SceneDef = {
       maple(k, -7, -0.6, 4.4, [GOLD, EMBER, GOLD], {turn: 1})
       // One tree stands outside, framed by the gate, and two look over the walls.
       maple(k, -5.1, -13.2, 3.5, [GOLD, '#f4c65a'], {cast: false, tiers: 6, size: 0.24})
-      for (const [x, z, r] of [[-3.6, -12, 0.6], [-6.6, -12.6, 0.8], [-4.4, -15.5, 0.9]]) tier(k, '#8a7a4c', [x, LOW + r * 0.4, z], [r * 1.3, r * 0.7, r], 40, 0.2, {cast: false, line: 0.5, leaf: SPRIG})
+      for (const [x, z, r] of [[-3.6, -12, 0.6], [-6.6, -12.6, 0.8], [-4.4, -15.5, 0.9]]) bush(k, x, z, r, '#8a7a4c')
       maple(k, 11.2, -3, 5, [RED, WINE], {cast: false, size: 0.34})
       maple(k, -11.4, -5.6, 5.4, [WINE, RED], {cast: false, size: 0.36})
 
@@ -724,14 +909,13 @@ export const autumnCourtyard: SceneDef = {
 
       // Moss at the feet of the trees and walls, with clipped bushes and a few stones.
       for (const [x, z, w, d] of [[-5.1, -5.2, 1.5, 1.0], [7, -6.2, 1.4, 1.1], [-7, -0.6, 1.2, 1.4], [4, 0.1, 1.05, 0.95], [0.6, -7.6, 1.7, 0.55], [7.8, 0.6, 0.6, 1.8], [-7.9, 2.6, 0.6, 1.5]]) mound(k, x, z, w, d, 0.1, '#7d7f45')
-      for (const [x, z, r, c] of [[-0.9, -7.45, 0.42, '#7a8048'], [1.9, -7.4, 0.55, '#6c7448'], [3.1, -7.5, 0.42, '#8a8a4c'], [-6.9, -7.2, 0.55, '#6c7448'], [7.7, -1.6, 0.5, '#6c7448'], [7.75, -0.5, 0.42, '#7a8048'], [-7.8, -3, 0.5, '#6c7448'], [-7.7, 1.2, 0.45, '#7a8048'], [7.7, 1.7, 0.5, '#8a8a4c']] as const) {
-        tier(k, c, [x, LOW + r * 0.5, z], [r, r * 0.8, r * 0.95], 64, 0.12, {line: 0.45, leaf: SPRIG})
-      }
+      for (const [x, z, r, c] of [[-0.9, -7.45, 0.42, '#7a8048'], [1.9, -7.4, 0.55, '#6c7448'], [3.1, -7.5, 0.42, '#8a8a4c'], [-6.9, -7.2, 0.55, '#6c7448'], [7.7, -1.6, 0.5, '#6c7448'], [7.75, -0.5, 0.42, '#7a8048'], [-7.8, -3, 0.5, '#6c7448'], [-7.7, 1.2, 0.45, '#7a8048'], [7.7, 1.7, 0.5, '#8a8a4c']] as const) bush(k, x, z, r, c)
       for (const [x, z, r] of [[0.7, -7.35, 0.3], [4.3, -7.3, 0.36], [-4.2, -5, 0.26], [6.2, -5.7, 0.3], [-7.5, -1.7, 0.32], [4.9, 0.5, 0.2]]) boulder(k, x, z, r)
 
       bridge(k)
       bench(k)
       beyond(k)
+      country(k)
 
       // Leaves drift against the walls, lie thick under the trees, and are strewn thinly over the stone.
       litter(k, 120, () => [(k.rand() - 0.5) * 16, -7.75 + k.rand() ** 2 * 1.6], 0.12)
